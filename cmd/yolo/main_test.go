@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 )
 
@@ -41,16 +43,28 @@ func fakeLocal(sawResult *bool) *httptest.Server {
 	}))
 }
 
+func newEnv(t *testing.T, srvURL string) (*config.Config, *tools.Workspace, *session.Store) {
+	t.Helper()
+	cfg := &config.Config{Provider: map[string]config.Provider{
+		"fake": {Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srvURL}},
+	}}
+	store, err := session.Open(filepath.Join(t.TempDir(), "yolo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return cfg, &tools.Workspace{Root: "."}, store
+}
+
 func TestStreamingToolLoop(t *testing.T) {
 	var sawResult bool
 	srv := fakeLocal(&sawResult)
 	defer srv.Close()
+	cfg, ws, store := newEnv(t, srv.URL)
 
-	cfg := &config.Config{Provider: map[string]config.Provider{
-		"fake": {Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}},
-	}}
 	var out, status bytes.Buffer
-	if err := run(&out, &status, cfg, &tools.Workspace{Root: "."}, "fake/m", "read the file"); err != nil {
+	o := options{modelRef: "fake/m", prompt: "read the file"}
+	if err := run(&out, &status, cfg, ws, store, o); err != nil {
 		t.Fatal(err)
 	}
 	if !sawResult {
@@ -61,5 +75,66 @@ func TestStreamingToolLoop(t *testing.T) {
 	}
 	if !strings.Contains(status.String(), "[tool] read_file") {
 		t.Fatalf("status = %q", status.String())
+	}
+}
+
+// echoServer streams a fixed answer and records every request body.
+func echoServer(bodies *[]string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*bodies = append(*bodies, string(body))
+		sse(w,
+			`{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`,
+		)
+	}))
+}
+
+func TestContinueSendsHistoryAndSwitchesModel(t *testing.T) {
+	var bodies []string
+	srv := echoServer(&bodies)
+	defer srv.Close()
+	cfg, ws, store := newEnv(t, srv.URL)
+	var out, status bytes.Buffer
+
+	if err := run(&out, &status, cfg, ws, store, options{modelRef: "fake/first", prompt: "remember-the-walrus"}); err != nil {
+		t.Fatal(err)
+	}
+	status.Reset()
+	if err := run(&out, &status, cfg, ws, store, options{resume: true, modelRef: "fake/second", prompt: "what now"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 || !strings.Contains(bodies[1], "remember-the-walrus") || !strings.Contains(bodies[1], `"model":"second"`) {
+		t.Fatalf("second request did not carry history and new model: %q", bodies)
+	}
+	if !strings.Contains(status.String(), "fake/first -> fake/second") {
+		t.Fatalf("status = %q", status.String())
+	}
+	infos, _ := store.List(10)
+	if len(infos) != 1 || infos[0].Model != "fake/second" {
+		t.Fatalf("expected one session on the new model, got %+v", infos)
+	}
+}
+
+func TestResumeWithoutFlagUsesSessionModelAndFreshWhenNone(t *testing.T) {
+	var bodies []string
+	srv := echoServer(&bodies)
+	defer srv.Close()
+	cfg, ws, store := newEnv(t, srv.URL)
+	cfg.Model = "fake/default"
+	var out, status bytes.Buffer
+
+	// -c with nothing to resume starts a new session on the config default.
+	if err := run(&out, &status, cfg, ws, store, options{resume: true, prompt: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(&out, &status, cfg, ws, store, options{modelRef: "fake/other", prompt: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	// A new run without -c is a new session and must not see earlier history.
+	if strings.Contains(bodies[1], `"one"`) {
+		t.Fatalf("fresh run leaked history: %s", bodies[1])
+	}
+	if infos, _ := store.List(10); len(infos) != 2 {
+		t.Fatalf("want 2 sessions, got %d", len(infos))
 	}
 }
