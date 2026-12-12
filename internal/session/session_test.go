@@ -1,7 +1,9 @@
 package session
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -86,5 +88,89 @@ func TestList(t *testing.T) {
 	got, err := s.List(1)
 	if err != nil || len(got) != 1 || got[0].Title != "two" {
 		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+func TestRowsAndSummaries(t *testing.T) {
+	s := open(t)
+	id, _ := s.Create("m", "/w", "hello")
+	for i := 0; i < 3; i++ {
+		if err := s.Append(id, "m", []fantasy.Message{fantasy.NewUserMessage(fmt.Sprintf("q%d", i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.Rows(id)
+	if err != nil || len(rows) != 3 || rows[0].ID >= rows[1].ID || rows[1].ID >= rows[2].ID {
+		t.Fatalf("rows = %+v %v", rows, err)
+	}
+	if _, ok, _ := s.LatestSummary(id); ok {
+		t.Fatal("no summary yet")
+	}
+	if err := s.AddSummary(id, rows[0].ID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSummary(id, rows[1].ID, "second"); err != nil {
+		t.Fatal(err)
+	}
+	sum, ok, err := s.LatestSummary(id)
+	if err != nil || !ok || sum.Body != "second" || sum.ThroughID != rows[1].ID {
+		t.Fatalf("summary = %+v %v %v", sum, ok, err)
+	}
+	if msgs, _ := s.Messages(id); len(msgs) != 3 {
+		t.Fatal("summarizing must not delete messages")
+	}
+}
+
+func TestContextTokensRoundTrip(t *testing.T) {
+	s := open(t)
+	id, _ := s.Create("m", "/w", "hi")
+	if info, _ := s.Get(id); info.ContextTokens != 0 {
+		t.Fatalf("starts at zero, got %d", info.ContextTokens)
+	}
+	if err := s.SetContextTokens(id, 12345); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := s.Get(id); info.ContextTokens != 12345 {
+		t.Fatalf("got %d", info.ContextTokens)
+	}
+	if infos, _ := s.List(5); len(infos) != 1 || infos[0].ContextTokens != 12345 {
+		t.Fatalf("list = %+v", infos)
+	}
+}
+
+func TestOpenMigratesAnOlderDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The schema before summaries and context_tokens existed.
+	if _, err := old.Exec(`
+		CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, cwd TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+		CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, body TEXT NOT NULL);
+		INSERT INTO sessions VALUES ('abc', 'old session', '/w', 'm', 1, 1);`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("open an old database: %v", err)
+	}
+	defer s.Close()
+	info, err := s.Get("abc")
+	if err != nil || info.Title != "old session" || info.ContextTokens != 0 {
+		t.Fatalf("info = %+v %v", info, err)
+	}
+	if err := s.SetContextTokens("abc", 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddSummary("abc", 1, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Open(path); err != nil { // opening twice must not fail on the existing column
+		t.Fatal(err)
+	} else {
+		again.Close()
 	}
 }

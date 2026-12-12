@@ -30,7 +30,11 @@ type (
 		contextTokens int
 		err           error
 	}
-	infoMsg   struct{} // a server reported model details
+	infoMsg     struct{} // a server reported model details
+	compactDone struct {
+		res engine.CompactResult
+		err error
+	}
 	modelsMsg struct {
 		models, problems []string
 	}
@@ -140,6 +144,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askMsg:
 		m.question = newQuestion(msg)
 		m.input.Reset()
+	case compactDone:
+		m.cancel = nil
+		switch {
+		case msg.err == context.Canceled:
+			m.notice("compaction cancelled")
+		case msg.err != nil:
+			m.blocks = append(m.blocks, block{kind: blockError, text: msg.err.Error()})
+			m.refresh()
+		default:
+			m.ctxTokens = msg.res.ContextTokens
+			m.notice(fmt.Sprintf("summarized %d earlier messages; the conversation is now about %s tokens", msg.res.Summarized, formatTokens(msg.res.ContextTokens)))
+		}
 	case mcpDone:
 		if msg.err != nil {
 			m.blocks = append(m.blocks, block{kind: blockError, text: msg.err.Error()})
@@ -213,6 +229,27 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+// compactCommand summarizes the conversation so far, keeping the newest turn.
+func (m *Model) compactCommand() tea.Cmd {
+	if m.sessionID == "" {
+		m.notice("nothing to compact yet")
+		return nil
+	}
+	if m.modelRef == "" {
+		m.notice("no model selected: type /model first")
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.notice("summarizing earlier messages… (esc to cancel)")
+	id, ref := m.sessionID, m.modelRef
+	run := func() tea.Msg {
+		res, err := m.eng.Compact(ctx, id, ref, engine.Events{})
+		return compactDone{res: res, err: err}
+	}
+	return tea.Batch(run, tick())
 }
 
 // mcpDone carries the outcome of a reload or restart back to the UI.
@@ -397,12 +434,14 @@ func (m *Model) command(line string) tea.Cmd {
 		m.toggleTools()
 	case "/mcp":
 		return m.mcpCommand(arg)
+	case "/compact":
+		return m.compactCommand()
 	case "/sessions":
 		m.listSessions()
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /mcp [reload|NAME]  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /mcp [reload|NAME]  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details")
 	}
 	return nil

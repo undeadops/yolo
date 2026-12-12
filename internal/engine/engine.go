@@ -106,22 +106,20 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("unknown provider %q", providerID)
 	}
-	p, err := provider.New(pcfg)
-	if err != nil {
-		return Result{}, err
-	}
-	model, err := p.LanguageModel(ctx, modelID)
+	model, err := e.languageModel(ctx, t.ModelRef)
 	if err != nil {
 		return Result{}, err
 	}
 
-	history, err := e.loadHistory(t, ev)
+	live, err := e.loadHistory(t, ev)
 	if err != nil {
 		return Result{}, err
 	}
 	hints := e.Config.ModelHints(providerID, modelID)
 	e.catalog().Refresh(ctx, providerID, pcfg) // a few seconds at most, once
-	history = fitHistory(history, t.Prompt, e.ContextWindow(t.ModelRef), ev)
+	window := e.ContextWindow(t.ModelRef)
+	live = e.compactIfFull(ctx, t, live, model, window, ev)
+	history := fitHistory(live.messages(), t.Prompt, window, ev)
 	maxSteps := hints.MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = defaultMaxSteps
@@ -193,18 +191,65 @@ func notify(ev Events, text string) {
 	}
 }
 
-func (e *Engine) loadHistory(t Turn, ev Events) ([]fantasy.Message, error) {
+// languageModel builds the model behind a provider/model reference.
+func (e *Engine) languageModel(ctx context.Context, modelRef string) (fantasy.LanguageModel, error) {
+	providerID, modelID, err := config.ParseModelRef(modelRef)
+	if err != nil {
+		return nil, err
+	}
+	pcfg, ok := e.Config.Provider[providerID]
+	if !ok {
+		return nil, fmt.Errorf("unknown provider %q", providerID)
+	}
+	p, err := provider.New(pcfg)
+	if err != nil {
+		return nil, err
+	}
+	return p.LanguageModel(ctx, modelID)
+}
+
+func (e *Engine) loadHistory(t Turn, ev Events) (liveHistory, error) {
 	if t.SessionID == "" {
-		return nil, nil
+		return liveHistory{}, nil
 	}
 	info, err := e.Store.Get(t.SessionID)
 	if err != nil {
-		return nil, err
+		return liveHistory{}, err
 	}
 	if info.Model != t.ModelRef && ev.ModelSwitch != nil {
 		ev.ModelSwitch(info.Model, t.ModelRef)
 	}
-	return e.Store.Messages(t.SessionID)
+	return e.loadLive(t.SessionID)
+}
+
+// compactIfFull summarizes older turns when the conversation is near the
+// model's limit. If the summary cannot be made, the turn goes ahead and the
+// oldest turns are left out of the request instead (see fitHistory).
+func (e *Engine) compactIfFull(ctx context.Context, t Turn, live liveHistory, model fantasy.LanguageModel, window int, ev Events) liveHistory {
+	if t.SessionID == "" || !e.shouldCompact(live, t.Prompt, window) {
+		return live
+	}
+	at, keep := e.Config.Compact.Thresholds()
+	notify(ev, fmt.Sprintf("context is about %d%% full (limit %d%%): summarizing earlier messages…", live.used(t.Prompt)*100/window, at))
+	res, did, err := e.compact(ctx, t.SessionID, live, model, window, window*keep/100)
+	switch {
+	case err != nil:
+		notify(ev, "could not summarize ("+firstLine(err.Error())+"); leaving out the oldest turns instead")
+		return live
+	case !did:
+		return live
+	}
+	notify(ev, fmt.Sprintf("summarized %d earlier messages; the conversation is now about %d tokens", res.Summarized, res.ContextTokens))
+	fresh, err := e.loadLive(t.SessionID)
+	if err != nil {
+		return live
+	}
+	return fresh
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }
 
 func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
@@ -222,7 +267,9 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
 	if err := e.Store.Append(id, t.ModelRef, msgs); err != nil {
 		return Result{SessionID: id}, err
 	}
-	return Result{SessionID: id, ContextTokens: e.contextTokens(id, result)}, nil
+	tokens := e.contextTokens(id, result)
+	_ = e.Store.SetContextTokens(id, tokens)
+	return Result{SessionID: id, ContextTokens: tokens}, nil
 }
 
 func (e *Engine) contextTokens(id string, result *fantasy.AgentResult) int {
@@ -235,16 +282,17 @@ func (e *Engine) contextTokens(id string, result *fantasy.AgentResult) int {
 	return e.EstimateSessionTokens(id)
 }
 
-// EstimateSessionTokens roughly sizes a stored session; 0 if it cannot be read.
+// EstimateSessionTokens roughly sizes what a session would send now: its
+// summary, if it has one, and the messages after it. 0 if it cannot be read.
 func (e *Engine) EstimateSessionTokens(id string) int {
 	if id == "" {
 		return 0
 	}
-	msgs, err := e.Store.Messages(id)
+	live, err := e.loadLive(id)
 	if err != nil {
 		return 0
 	}
-	return local.EstimateTokens(msgs)
+	return local.EstimateTokens(live.messages())
 }
 
 // Instructions returns the AGENTS.md and CLAUDE.md files that apply now. They

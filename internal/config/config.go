@@ -20,6 +20,33 @@ type Config struct {
 	Model     string               `json:"model"`
 	Workspace Workspace            `json:"workspace"`
 	MCP       map[string]MCPServer `json:"mcp"`
+	Compact   Compaction           `json:"compaction"`
+}
+
+// Compaction controls summarizing old turns when the context fills up. The
+// zero value means "on, at 80% full, keeping the newest 25% verbatim".
+type Compaction struct {
+	Disabled    bool `json:"disabled"`
+	AtPercent   int  `json:"atPercent"`   // summarize when the context passes this share of the window
+	KeepPercent int  `json:"keepPercent"` // share of the window of newest turns kept as they are
+}
+
+const (
+	DefaultCompactAt   = 80
+	DefaultCompactKeep = 25
+)
+
+// Thresholds returns the effective percentages, applying defaults and
+// ignoring values that make no sense.
+func (c Compaction) Thresholds() (at, keep int) {
+	at, keep = c.AtPercent, c.KeepPercent
+	if at < 10 || at > 95 {
+		at = DefaultCompactAt
+	}
+	if keep < 5 || keep >= at {
+		keep = min(DefaultCompactKeep, at-5)
+	}
+	return at, keep
 }
 
 // Workspace lists extra directories the file tools may touch besides the
@@ -95,6 +122,9 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	}
 	if next.Model != "" {
 		cfg.Model = next.Model
+	}
+	if next.Compact != (Compaction{}) {
+		cfg.Compact = next.Compact
 	}
 	cfg.Workspace.Roots = append(cfg.Workspace.Roots, next.Workspace.Roots...)
 	for name, srv := range next.MCP {

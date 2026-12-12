@@ -73,6 +73,20 @@ the server when it reports one (oMLX and vLLM `max_model_len`, LM Studio
 config overrides it, and is needed for providers that report nothing, such as
 Anthropic.
 
+When a conversation passes 80% of the model's window, yolo summarizes the
+older turns with the same model and keeps the newest ones (about a quarter of
+the window) verbatim, then tells you (`summarized N earlier messages`). The
+summary is stored next to the full transcript, which stays intact for display
+and `--resume`; later turns send the summary plus the recent messages. `/compact`
+does it on demand, keeping only the newest turn. If the summary cannot be made
+the turn still runs and the oldest turns are left out of the request instead.
+The size used for the check is the provider's own count from the last request
+when it reports one. Tune it in the config:
+`"compaction": {"atPercent": 80, "keepPercent": 25, "disabled": false}`.
+This needs a known window (see above), and it happens between turns: a single
+turn that grows past the window on its own, through very large tool results, is
+not compacted midway.
+
 Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to
 `[Pasted text #1 +12 lines]`. The model still receives the full text; the
 transcript keeps the compact form, and long messages show shortened there.

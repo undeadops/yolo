@@ -35,14 +35,23 @@ CREATE TABLE IF NOT EXISTS messages (
 	body       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, id);
+CREATE TABLE IF NOT EXISTS summaries (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	through_id INTEGER NOT NULL,
+	body       TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS summaries_session ON summaries(session_id, id);
 `
 
 type Info struct {
-	ID        string
-	Title     string
-	CWD       string
-	Model     string
-	UpdatedAt time.Time
+	ID            string
+	Title         string
+	CWD           string
+	Model         string
+	UpdatedAt     time.Time
+	ContextTokens int // size of the conversation at its last request; 0 if unknown
 }
 
 type Store struct {
@@ -74,7 +83,38 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	if err := addColumn(db, "sessions", "context_tokens", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// addColumn adds a column to a table that may predate it. SQLite has no
+// "ADD COLUMN IF NOT EXISTS".
+func addColumn(db *sql.DB, table, column, definition string) error {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	has := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		has = has || name == column
+	}
+	rows.Close()
+	if has {
+		return nil
+	}
+	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition))
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -149,19 +189,19 @@ func (s *Store) Messages(id string) ([]fantasy.Message, error) {
 }
 
 func (s *Store) Get(id string) (Info, error) {
-	return s.one(`SELECT id, title, cwd, model, updated_at FROM sessions WHERE id = ?`, id)
+	return s.one(`SELECT id, title, cwd, model, updated_at, context_tokens FROM sessions WHERE id = ?`, id)
 }
 
 // Latest returns the most recently updated session started in cwd.
 func (s *Store) Latest(cwd string) (Info, error) {
-	return s.one(`SELECT id, title, cwd, model, updated_at FROM sessions
+	return s.one(`SELECT id, title, cwd, model, updated_at, context_tokens FROM sessions
 		WHERE cwd = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1`, cwd)
 }
 
 func (s *Store) one(query string, args ...any) (Info, error) {
 	var info Info
 	var updated int64
-	err := s.db.QueryRow(query, args...).Scan(&info.ID, &info.Title, &info.CWD, &info.Model, &updated)
+	err := s.db.QueryRow(query, args...).Scan(&info.ID, &info.Title, &info.CWD, &info.Model, &updated, &info.ContextTokens)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Info{}, ErrNotFound
 	}
@@ -170,7 +210,7 @@ func (s *Store) one(query string, args ...any) (Info, error) {
 }
 
 func (s *Store) List(limit int) ([]Info, error) {
-	rows, err := s.db.Query(`SELECT id, title, cwd, model, updated_at FROM sessions
+	rows, err := s.db.Query(`SELECT id, title, cwd, model, updated_at, context_tokens FROM sessions
 		ORDER BY updated_at DESC, rowid DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -180,11 +220,70 @@ func (s *Store) List(limit int) ([]Info, error) {
 	for rows.Next() {
 		var info Info
 		var updated int64
-		if err := rows.Scan(&info.ID, &info.Title, &info.CWD, &info.Model, &updated); err != nil {
+		if err := rows.Scan(&info.ID, &info.Title, &info.CWD, &info.Model, &updated, &info.ContextTokens); err != nil {
 			return nil, err
 		}
 		info.UpdatedAt = time.Unix(updated, 0)
 		out = append(out, info)
 	}
 	return out, rows.Err()
+}
+
+// Row is a stored message with its database id, which orders the session.
+type Row struct {
+	ID      int64
+	Message fantasy.Message
+}
+
+// Rows returns the session's messages with their ids.
+func (s *Store) Rows(id string) ([]Row, error) {
+	rows, err := s.db.Query(`SELECT id, body FROM messages WHERE session_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		var r Row
+		var body string
+		if err := rows.Scan(&r.ID, &body); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(body), &r.Message); err != nil {
+			return nil, fmt.Errorf("decode message: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Summary stands in for the messages up to and including ThroughID.
+type Summary struct {
+	ThroughID int64
+	Body      string
+}
+
+// AddSummary records that messages up to throughID are summarized as body.
+// The messages themselves are kept, so the full transcript stays available.
+func (s *Store) AddSummary(id string, throughID int64, body string) error {
+	_, err := s.db.Exec(`INSERT INTO summaries (session_id, through_id, body, created_at) VALUES (?, ?, ?, ?)`,
+		id, throughID, body, time.Now().Unix())
+	return err
+}
+
+// LatestSummary returns the newest summary of a session, if there is one.
+func (s *Store) LatestSummary(id string) (Summary, bool, error) {
+	var sum Summary
+	err := s.db.QueryRow(`SELECT through_id, body FROM summaries WHERE session_id = ? ORDER BY id DESC LIMIT 1`, id).
+		Scan(&sum.ThroughID, &sum.Body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Summary{}, false, nil
+	}
+	return sum, err == nil, err
+}
+
+// SetContextTokens records how large the conversation was at its last request.
+func (s *Store) SetContextTokens(id string, tokens int) error {
+	_, err := s.db.Exec(`UPDATE sessions SET context_tokens = ? WHERE id = ?`, tokens, id)
+	return err
 }
