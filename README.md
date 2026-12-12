@@ -15,7 +15,11 @@ Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 
 ## Usage
 
+Run `yolo` with no prompt in a terminal for the interactive UI. Give it a
+prompt for a one-shot run that streams to stdout.
+
 ```
+yolo                              # interactive UI
 yolo "summarize go.mod"
 yolo -model claude/claude-sonnet-5-5 "summarize go.mod"
 yolo -model omlx/x -models        # list models the omlx server offers
@@ -41,3 +45,12 @@ Every run is saved to SQLite at `$XDG_DATA_HOME/yolo/yolo.db` (default
 format, so a session can continue on a different model: `yolo --continue --model
 claude/claude-sonnet-5-5 "..."`. Without `-model`, a resumed session uses its
 last model. A run that fails mid-way saves nothing.
+
+## Interactive UI
+
+`enter` sends, `alt+enter` adds a line, `esc` cancels a running turn (nothing
+from a cancelled turn is saved), `pgup`/`pgdn` scroll, `ctrl+c` quits. Write
+and shell approvals appear in the status line: `y`, `n`, or `a` for always.
+
+Slash commands: `/model [provider/model]` (no argument lists what each
+provider offers), `/sessions`, `/resume <id>`, `/new`, `/quit`.
