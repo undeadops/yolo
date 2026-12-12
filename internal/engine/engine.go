@@ -17,6 +17,7 @@ import (
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/instructions"
 	"github.com/undeadops/yolo/internal/local"
+	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
@@ -34,6 +35,7 @@ type Engine struct {
 	Config    *config.Config
 	Workspace *tools.Workspace
 	Store     *session.Store
+	MCP       *mcp.Manager // optional; its tools join the built-in ones
 }
 
 // Events are optional callbacks fired while a turn runs.
@@ -92,9 +94,13 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	}
 	ws := *e.Workspace
 	ws.MaxOutput = hints.ToolOutputBytes
+	agentTools := ws.All()
+	if e.MCP != nil {
+		agentTools = append(agentTools, e.MCP.Tools(ws.Approver, &ws)...)
+	}
 	agent := fantasy.NewAgent(model,
 		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()))),
-		fantasy.WithTools(ws.All()...),
+		fantasy.WithTools(agentTools...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
 	)

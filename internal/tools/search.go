@@ -101,7 +101,7 @@ func (w *Workspace) grep(_ context.Context, in grepInput, _ fantasy.ToolCall) (f
 	if len(hits) == 0 {
 		return fantasy.NewTextResponse("no matches"), nil
 	}
-	return fantasy.NewTextResponse(w.truncate(strings.Join(hits, "\n"))), nil
+	return fantasy.NewTextResponse(w.Truncate(strings.Join(hits, "\n"))), nil
 }
 
 func grepFile(re *regexp.Regexp, rel, abs string) []string {
