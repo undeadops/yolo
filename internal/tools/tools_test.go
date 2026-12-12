@@ -16,7 +16,7 @@ func (a fixedApprover) Approve(context.Context, string, string) (bool, error) { 
 
 func newWS(t *testing.T, approve bool) *Workspace {
 	t.Helper()
-	return &Workspace{Root: t.TempDir(), Approver: fixedApprover(approve)}
+	return &Workspace{Root: t.TempDir(), Approver: fixedApprover(approve), Seen: NewSeenFiles()}
 }
 
 func put(t *testing.T, w *Workspace, rel, body string) {
@@ -241,5 +241,65 @@ func TestListDir(t *testing.T) {
 	resp, err = w.listDir(ctx, listInput{Path: "missing"}, fantasy.ToolCall{})
 	if text(t, resp, err); !resp.IsError {
 		t.Fatal("missing directory must fail")
+	}
+}
+
+func TestWriteRefusesToOverwriteUnreadFile(t *testing.T) {
+	w := newWS(t, true)
+	put(t, w, "notes.txt", "precious")
+	ctx := context.Background()
+
+	resp, err := w.writeFile(ctx, writeInput{Path: "notes.txt", Content: "hello"}, fantasy.ToolCall{})
+	if got := text(t, resp, err); !resp.IsError || !strings.Contains(got, "read_file first") {
+		t.Fatalf("expected a read-first error, got %q", got)
+	}
+	if data, _ := os.ReadFile(filepath.Join(w.Root, "notes.txt")); string(data) != "precious" {
+		t.Fatalf("file was overwritten: %q", data)
+	}
+
+	if resp, err := w.readFile(ctx, readInput{Path: "notes.txt"}, fantasy.ToolCall{}); text(t, resp, err) != "precious" {
+		t.Fatal("read failed")
+	}
+	resp, err = w.writeFile(ctx, writeInput{Path: "notes.txt", Content: "hello"}, fantasy.ToolCall{})
+	if text(t, resp, err); resp.IsError {
+		t.Fatalf("overwrite after reading should work: %s", resp.Content)
+	}
+}
+
+func TestWriteNewAndEmptyAndOwnFilesAreFree(t *testing.T) {
+	w := newWS(t, true)
+	put(t, w, "empty.txt", "")
+	ctx := context.Background()
+	for _, p := range []string{"new.txt", "empty.txt"} {
+		resp, err := w.writeFile(ctx, writeInput{Path: p, Content: "v1"}, fantasy.ToolCall{})
+		if text(t, resp, err); resp.IsError {
+			t.Fatalf("%s: %s", p, resp.Content)
+		}
+	}
+	resp, err := w.writeFile(ctx, writeInput{Path: "new.txt", Content: "v2"}, fantasy.ToolCall{})
+	if text(t, resp, err); resp.IsError {
+		t.Fatalf("rewriting a file the tool just wrote should work: %s", resp.Content)
+	}
+}
+
+func TestEditCountsAsSeen(t *testing.T) {
+	w := newWS(t, true)
+	put(t, w, "f.txt", "one")
+	ctx := context.Background()
+	w.editFile(ctx, editInput{Path: "f.txt", OldString: "one", NewString: "two"}, fantasy.ToolCall{})
+	resp, err := w.writeFile(ctx, writeInput{Path: "f.txt", Content: "three"}, fantasy.ToolCall{})
+	if text(t, resp, err); resp.IsError {
+		t.Fatalf("got %s", resp.Content)
+	}
+}
+
+func TestSeenSharedAcrossWorkspaceCopies(t *testing.T) {
+	w := newWS(t, true)
+	put(t, w, "a.txt", "x")
+	copied := *w // the engine copies the workspace each turn
+	copied.readFile(context.Background(), readInput{Path: "a.txt"}, fantasy.ToolCall{})
+	resp, err := w.writeFile(context.Background(), writeInput{Path: "a.txt", Content: "y"}, fantasy.ToolCall{})
+	if text(t, resp, err); resp.IsError {
+		t.Fatalf("a read through a copy must count: %s", resp.Content)
 	}
 }

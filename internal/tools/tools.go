@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"charm.land/fantasy"
 )
@@ -25,6 +26,36 @@ type Workspace struct {
 	ExtraRoots []string
 	Approver   Approver
 	MaxOutput  int // bytes per tool result; 0 means DefaultMaxOutput
+	// Seen records files the model has read or written, so write_file can
+	// refuse to overwrite one it has never looked at. Share one value across
+	// turns; nil means nothing counts as seen.
+	Seen *SeenFiles
+}
+
+// SeenFiles is a concurrency-safe set of absolute paths.
+type SeenFiles struct {
+	mu    sync.Mutex
+	paths map[string]bool
+}
+
+func NewSeenFiles() *SeenFiles { return &SeenFiles{paths: map[string]bool{}} }
+
+func (s *SeenFiles) add(path string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paths[path] = true
+}
+
+func (s *SeenFiles) has(path string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paths[path]
 }
 
 // All returns every tool bound to the workspace.
