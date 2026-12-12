@@ -94,7 +94,8 @@ Backspace right after a placeholder removes all of it.
 
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
-`/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`, `/tools`, `/mcp`, `/quit`.
+`/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
+`/tools`, `/compact`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 
