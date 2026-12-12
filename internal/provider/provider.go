@@ -20,7 +20,11 @@ func New(p config.Provider) (fantasy.Provider, error) {
 	apiKey := config.ResolveSecret(p.Options.APIKey)
 	switch p.Type {
 	case config.TypeAnthropic:
-		return anthropic.New(anthropic.WithAPIKey(apiKey))
+		opts := []anthropic.Option{anthropic.WithAPIKey(apiKey)}
+		if p.Options.BaseURL != "" {
+			opts = append(opts, anthropic.WithBaseURL(p.Options.BaseURL))
+		}
+		return anthropic.New(opts...)
 	case config.TypeOpenAICompat:
 		return openaicompat.New(
 			openaicompat.WithBaseURL(p.Options.BaseURL),

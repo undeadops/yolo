@@ -11,6 +11,7 @@ Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 
 - `provider.<id>.type`: `openai-compat` or `anthropic`
 - `options.apiKey`: a literal, or `env:NAME` to read `$NAME`
+- `options.baseURL`: required for `openai-compat`; optional for `anthropic` (proxies, gateways)
 - `model`: default `provider/model`
 
 ## Usage
