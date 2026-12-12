@@ -1,0 +1,164 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/undeadops/yolo/internal/config"
+)
+
+const (
+	inputRows  = 2
+	promptRows = inputRows + 3 // top pad, info line, bottom pad
+	statusRows = 1
+	tickEvery  = 100 * time.Millisecond
+)
+
+type tickMsg struct{}
+
+func tick() tea.Cmd {
+	return func() tea.Msg {
+		time.Sleep(tickEvery)
+		return tickMsg{}
+	}
+}
+
+func (m *Model) resize(w, h int) {
+	m.width, m.height, m.ready = w, h, true
+	mw := m.width
+	m.input.SetWidth(max(mw-4, 10))
+	m.vp.SetWidth(mw)
+	m.vp.SetHeight(max(h-promptRows-statusRows, 3))
+	m.refresh()
+}
+
+func (m *Model) refresh() {
+	if !m.ready {
+		return
+	}
+	m.dirty = false
+	atBottom := m.vp.AtBottom()
+	m.vp.SetContent(render(m.blocks, renderOpts{
+		width: m.width, showTools: m.showTools, busy: m.busy(), md: &m.md,
+	}))
+	if atBottom {
+		m.vp.GotoBottom()
+	}
+}
+
+func (m *Model) View() tea.View {
+	if !m.ready {
+		return tea.NewView("starting…")
+	}
+	body := m.vp.View()
+	if m.picker != nil {
+		body = m.picker.view(m.width, m.vp.Height())
+	}
+	var v tea.View
+	v.AltScreen = true
+	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, m.promptBox(m.width), m.statusLine(m.width)))
+	return v
+}
+
+// modelParts splits "provider/model" into a display name for each.
+func (m *Model) modelParts() (model, providerName string) {
+	id, name, err := config.ParseModelRef(m.modelRef)
+	if err != nil {
+		return "", ""
+	}
+	providerName = id
+	if p, ok := m.eng.Config.Provider[id]; ok && p.Name != "" {
+		providerName = p.Name
+	}
+	return name, providerName
+}
+
+func (m *Model) promptBox(width int) string {
+	onPanel := func(c interface{ RGBA() (r, g, b, a uint32) }) lipgloss.Style {
+		return lipgloss.NewStyle().Foreground(c).Background(colPanel)
+	}
+	model, providerName := m.modelParts()
+	info := onPanel(colAccent).Render("yolo") + onPanel(colDim).Render(" · ")
+	if model == "" {
+		info += onPanel(colDim).Render("no model: type /model")
+	} else {
+		info += onPanel(colText).Render(model) + onPanel(colDim).Render(" "+providerName)
+	}
+	return bar(strings.Join([]string{"", m.input.View(), info, ""}, "\n"), width, colAccent)
+}
+
+func (m *Model) statusLine(width int) string {
+	var left string
+	switch {
+	case m.picker != nil:
+		left = dimStyle.Render("esc cancel")
+	case m.pending != nil:
+		left = warnStyle.Render(truncateRunes(
+			fmt.Sprintf("allow %s? %s   [y]es [n]o [a]lways", m.pending.action, oneLine(m.pending.detail)), max(width-2, 10)))
+	case m.busy():
+		left = m.spinner() + " " + boldStyle.Render("esc") + " " + dimStyle.Render("interrupt")
+	}
+	right := boldStyle.Render("/help") + " " + dimStyle.Render("commands")
+	if m.ctxTokens > 0 {
+		used := formatTokens(m.ctxTokens)
+		if pct, ok := m.contextPercent(); ok {
+			used += fmt.Sprintf(" (%d%%)", pct)
+		}
+		right = dimStyle.Render(used) + "  " + right
+	}
+	gap := max(width-lipgloss.Width(left)-lipgloss.Width(right), 1)
+	return left + strings.Repeat(" ", gap) + right
+}
+
+// spinner is a row of dots with one bright dot sweeping across.
+func (m *Model) spinner() string {
+	const dots = 8
+	var b strings.Builder
+	for i := 0; i < dots; i++ {
+		if i == m.frame%dots {
+			b.WriteString(warnStyle.Render("•"))
+		} else {
+			b.WriteString(dimStyle.Render("·"))
+		}
+	}
+	return b.String()
+}
+
+func (m *Model) contextWindow() int {
+	id, name, err := config.ParseModelRef(m.modelRef)
+	if err != nil {
+		return 0
+	}
+	return m.eng.Config.ModelHints(id, name).ContextTokens
+}
+
+func (m *Model) contextPercent() (int, bool) {
+	window := m.contextWindow()
+	if window <= 0 {
+		return 0, false
+	}
+	return m.ctxTokens * 100 / window, true
+}
+
+// formatTokens writes 64265 as "64.3K".
+func formatTokens(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1000:
+		return fmt.Sprintf("%.1fK", float64(n)/1000)
+	}
+	return fmt.Sprint(n)
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 80 {
+		return string(r[:80]) + "…"
+	}
+	return s
+}

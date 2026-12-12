@@ -54,8 +54,14 @@ last model. A run that fails mid-way saves nothing.
 ## Interactive UI
 
 `enter` sends, `alt+enter` adds a line, `esc` cancels a running turn (nothing
-from a cancelled turn is saved), `pgup`/`pgdn` scroll, `ctrl+c` quits. Write
+from a cancelled turn is saved), `pgup`/`pgdn` scroll, `ctrl+t` (or `/tools`)
+shows or hides each tool call, `ctrl+c` quits. Write
 and shell approvals appear in the status line: `y`, `n`, or `a` for always.
+
+Tool calls are collapsed to `+ N tools` (`⋮` while running) and answers are
+rendered as markdown. The status bar shows a working indicator with
+`esc interrupt`, and the context size (`64.3K`, plus a percentage when the
+model has `contextTokens` set in the config).
 
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
