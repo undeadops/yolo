@@ -1,3 +1,5 @@
 /yolo
 *.db
 .env
+/bin/
+/dist/
