@@ -98,3 +98,35 @@ func TestModelHints(t *testing.T) {
 		t.Fatalf("unknown model should have zero hints, got %+v", z)
 	}
 }
+
+func TestCompactionThresholds(t *testing.T) {
+	for _, c := range []struct {
+		in       Compaction
+		at, keep int
+	}{
+		{Compaction{}, 80, 25},
+		{Compaction{AtPercent: 70, KeepPercent: 20}, 70, 20},
+		{Compaction{AtPercent: 5}, 80, 25},    // nonsense: use defaults
+		{Compaction{AtPercent: 99}, 80, 25},   // nonsense
+		{Compaction{KeepPercent: 90}, 80, 25}, // keeping more than the threshold makes no sense
+		{Compaction{AtPercent: 20}, 20, 15},   // low threshold: keep stays below it
+	} {
+		if at, keep := c.in.Thresholds(); at != c.at || keep != c.keep {
+			t.Errorf("%+v -> %d/%d, want %d/%d", c.in, at, keep, c.at, c.keep)
+		}
+	}
+}
+
+func TestCompactionConfigOverlay(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{"compaction":{"atPercent":70}}`)
+	writeFile(t, dir, "yolo.json", `{"compaction":{"disabled":true}}`)
+	t.Chdir(dir)
+	cfg, err := Load(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Compact.Disabled {
+		t.Fatalf("project file should win: %+v", cfg.Compact)
+	}
+}

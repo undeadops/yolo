@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/fantasy"
 
 	"github.com/charmbracelet/x/ansi"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -843,5 +845,68 @@ func TestStatusBarUsesServerReportedWindow(t *testing.T) {
 	}
 	if got := plain(m.statusLine(80)); !strings.Contains(got, "64.3K (32%)") {
 		t.Fatalf("status = %q", got)
+	}
+}
+
+func TestCompactCommand(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "You compress a conversation") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"id":"s","object":"chat.completion","model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"SUMMARY"}}]}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	m, _ := newModel(t)
+	m.eng.Config.Provider["fake"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
+	m.eng.Models = provider.NewCatalog()
+	m.eng.Models.Seed("fake", nil)
+
+	if m.command("/compact"); !strings.Contains(lastNotice(t, m), "nothing to compact yet") {
+		t.Fatal("no session, nothing to do")
+	}
+
+	id, _ := m.eng.Store.Create("fake/m", m.eng.Workspace.Root, "first")
+	m.sessionID = id
+	one := []fantasy.Message{fantasy.NewUserMessage("only turn"), {Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{fantasy.TextPart{Text: "reply"}}}}
+	m.eng.Store.Append(id, "fake/m", one)
+	cmd := m.command("/compact")
+	m.Update(runCmd(cmd)[0])
+	if last := m.blocks[len(m.blocks)-1]; last.kind != blockError || !strings.Contains(last.text, "nothing to compact") {
+		t.Fatalf("a single turn cannot be compacted: %+v", last)
+	}
+
+	for i := 0; i < 3; i++ {
+		m.eng.Store.Append(id, "fake/m", []fantasy.Message{
+			fantasy.NewUserMessage(fmt.Sprintf("turn %d", i+2)),
+			{Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{fantasy.TextPart{Text: strings.Repeat("x", 4000)}}},
+		})
+	}
+	cmd = m.command("/compact")
+	if !m.busy() || !strings.Contains(lastNotice(t, m), "summarizing") {
+		t.Fatal("compaction should look busy and cancellable while it runs")
+	}
+	msgs := runCmd(cmd)
+	if len(msgs) != 1 {
+		t.Fatalf("msgs = %v", msgs)
+	}
+	m.Update(msgs[0])
+	if m.busy() {
+		t.Fatal("done")
+	}
+	if got := lastNotice(t, m); !strings.Contains(got, "summarized 6 earlier messages") {
+		t.Fatalf("notice = %q", got)
+	}
+	if m.ctxTokens <= 0 || m.ctxTokens > 2000 {
+		t.Fatalf("the meter should drop to the compacted size, got %d", m.ctxTokens)
+	}
+
+	m.modelRef = ""
+	m.sessionID = id
+	if m.command("/compact"); !strings.Contains(lastNotice(t, m), "no model selected") {
+		t.Fatal("needs a model to summarize with")
 	}
 }

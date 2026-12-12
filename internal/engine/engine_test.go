@@ -87,6 +87,7 @@ func TestSmallContextTrimsSentHistoryOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 	eng := newEngine(t, srv.URL, config.Model{ContextTokens: 5000})
+	eng.Config.Compact.Disabled = true // this test is about trimming
 
 	res, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "first-prompt"}, Events{})
 	if err != nil {
@@ -459,6 +460,7 @@ func TestServerReportedWindowTrimsHistory(t *testing.T) {
 	var bodies []string
 	srv := windowServer(t, 5000, &bodies)
 	eng := newEngine(t, srv.URL, config.Model{}) // no window in the config
+	eng.Config.Compact.Disabled = true           // this test is about trimming
 	eng.Models = provider.NewCatalog()
 	eng.Config.Provider["fake"] = config.Provider{
 		Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL},
