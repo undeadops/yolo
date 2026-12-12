@@ -45,6 +45,7 @@ func fakeLocal(sawResult *bool) *httptest.Server {
 
 func newEnv(t *testing.T, srvURL string) (*config.Config, *tools.Workspace, *session.Store) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir()) // keep the real ~/.claude and ~/.config out of tests
 	cfg := &config.Config{Provider: map[string]config.Provider{
 		"fake": {Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srvURL}},
 	}}

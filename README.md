@@ -86,3 +86,18 @@ version` prints the version. Source builds report `dev` and stay quiet; use
 `make install-src` for those.
 
 To cut a release: `git tag v0.1.0 && git push origin v0.1.0`.
+
+## Standing instructions
+
+Like Claude Code and opencode, yolo reads `AGENTS.md` and `CLAUDE.md` and
+puts them in the system prompt. Files are read on every turn, in this order,
+with later (more specific) files winning:
+
+1. `~/.config/yolo/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`
+2. each parent of the working directory below your home directory, outermost first
+3. the working directory itself
+
+In a directory, `AGENTS.md` is used if present, otherwise `CLAUDE.md`. The same
+file reached by symlink, or identical content, is loaded once. Each file is
+capped at 32 KB. The files in use are listed when yolo starts. `@file` imports
+inside these files are not followed yet.

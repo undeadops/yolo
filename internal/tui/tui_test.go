@@ -31,6 +31,7 @@ func press(s string) tea.KeyPressMsg {
 
 func newModel(t *testing.T) (*Model, *session.Store) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir()) // keep the real ~/.claude and ~/.config out of tests
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/models") {
 			fmt.Fprint(w, `{"data":[{"id":"b-model"},{"id":"a-model"}]}`)

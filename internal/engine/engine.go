@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/instructions"
 	"github.com/undeadops/yolo/internal/local"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
@@ -84,7 +86,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	ws := *e.Workspace
 	ws.MaxOutput = hints.ToolOutputBytes
 	agent := fantasy.NewAgent(model,
-		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now())),
+		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()))),
 		fantasy.WithTools(ws.All()...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
@@ -170,9 +172,16 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
 	return Result{SessionID: id}, e.Store.Append(id, t.ModelRef, msgs)
 }
 
+// Instructions returns the AGENTS.md and CLAUDE.md files that apply now. They
+// are read on every turn, so edits take effect without restarting.
+func (e *Engine) Instructions() []instructions.File {
+	home, _ := os.UserHomeDir()
+	return instructions.Load(e.Workspace.Root, home)
+}
+
 // SystemPrompt tells the model where it is and that it can act, so it uses
 // its tools instead of asking the user to run commands.
-func SystemPrompt(ws *tools.Workspace, now time.Time) string {
+func SystemPrompt(ws *tools.Workspace, now time.Time, standing string) string {
 	var b strings.Builder
 	b.WriteString("You are yolo, a terse coding assistant running in the user's terminal. ")
 	b.WriteString("You can read and change files and run shell commands on their machine through your tools. ")
@@ -184,6 +193,9 @@ func SystemPrompt(ws *tools.Workspace, now time.Time) string {
 	fmt.Fprintf(&b, "Platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(&b, "Date: %s\n\n", now.Format("2006-01-02"))
 	b.WriteString("Relative paths resolve against the working directory. Writes, edits and shell commands ask the user for approval; if one is denied, do not retry it, ask what they would like instead. Keep answers short.")
+	if standing != "" {
+		b.WriteString("\n\n" + standing)
+	}
 	return b.String()
 }
 
