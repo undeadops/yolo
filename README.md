@@ -19,9 +19,9 @@ Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 yolo "summarize go.mod"
 yolo -model claude/claude-sonnet-5-5 "summarize go.mod"
 yolo -model omlx/x -models        # list models the omlx server offers
-yolo -c "now add a test"          # continue the latest session in this directory
-yolo -session ab12cd34 "..."      # continue a specific session
-yolo -sessions                    # list recent sessions
+yolo --continue "now add a test"  # continue the latest session in this directory
+yolo --resume ab12cd34 "..."      # resume a specific session
+yolo --sessions                   # list recent sessions
 yolo -yes "run the tests and fix failures"   # skip approval prompts
 ```
 
@@ -38,6 +38,6 @@ take an optional `path`, skip `.git` and `node_modules`, and honor
 
 Every run is saved to SQLite at `$XDG_DATA_HOME/yolo/yolo.db` (default
 `~/.local/share/yolo/yolo.db`). Messages are stored in a provider-neutral
-format, so a session can continue on a different model: `yolo -c -model
+format, so a session can continue on a different model: `yolo --continue --model
 claude/claude-sonnet-5-5 "..."`. Without `-model`, a resumed session uses its
 last model. A run that fails mid-way saves nothing.

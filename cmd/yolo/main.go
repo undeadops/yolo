@@ -34,8 +34,9 @@ func main() {
 	flag.StringVar(&o.modelRef, "model", "", "provider/model (default: session's last model, then config's model)")
 	flag.BoolVar(&o.listModels, "models", false, "list models for the chosen provider and exit")
 	flag.BoolVar(&o.listSess, "sessions", false, "list recent sessions and exit")
-	flag.BoolVar(&o.resume, "c", false, "continue the latest session started in this directory")
-	flag.StringVar(&o.sessionID, "session", "", "continue the session with this id")
+	flag.BoolVar(&o.resume, "continue", false, "continue the latest session started in this directory")
+	flag.BoolVar(&o.resume, "c", false, "shorthand for --continue")
+	flag.StringVar(&o.sessionID, "resume", "", "resume the session with this id")
 	flag.BoolVar(&o.yes, "yes", false, "approve every write and shell command without asking")
 	flag.Parse()
 	o.prompt = flag.Arg(0)
@@ -75,7 +76,7 @@ func execute(o options) error {
 		return printSessions(os.Stdout, store)
 	}
 	if o.prompt == "" {
-		return fmt.Errorf(`usage: yolo [-c | -session ID] [-model provider/model] "prompt"`)
+		return fmt.Errorf(`usage: yolo [--continue | --resume ID] [-model provider/model] "prompt"`)
 	}
 
 	root, err := os.Getwd()
