@@ -1,0 +1,15 @@
+{
+  "provider": {
+    "omlx": {
+      "type": "openai-compat",
+      "name": "oMLX",
+      "options": { "baseURL": "http://192.168.88.22:8000/v1", "apiKey": "env:OMLX_API_KEY" }
+    },
+    "claude": {
+      "type": "anthropic",
+      "name": "Claude",
+      "options": { "apiKey": "env:ANTHROPIC_API_KEY" }
+    }
+  },
+  "model": "omlx/your-model-id"
+}

@@ -1,39 +1,64 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/undeadops/yolo/internal/config"
 )
 
-// fakeLocal answers the first chat call with a read_file tool call, then
-// returns final text once it sees the tool result.
-func fakeLocal(t *testing.T, sawResult *bool) *httptest.Server {
-	t.Helper()
+func sse(w http.ResponseWriter, chunks ...string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, c := range chunks {
+		fmt.Fprintf(w, "data: %s\n\n", c)
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+// fakeLocal streams a read_file tool call first, then streams "done" once the
+// tool result shows up in the request.
+func fakeLocal(sawResult *bool) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(string(body), "hello-from-file") {
 			*sawResult = true
-			fmt.Fprint(w, `{"id":"2","object":"chat.completion","model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`)
+			sse(w,
+				`{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"do"}}]}`,
+				`{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"ne"},"finish_reason":"stop"}]}`,
+			)
 			return
 		}
-		fmt.Fprint(w, `{"id":"1","object":"chat.completion","model":"m","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"testdata/hello.txt\"}"}}]}}]}`)
+		sse(w,
+			`{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"testdata/hello.txt\"}"}}]}}]}`,
+			`{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		)
 	}))
 }
 
-func TestLocalToolLoop(t *testing.T) {
+func TestStreamingToolLoop(t *testing.T) {
 	var sawResult bool
-	srv := fakeLocal(t, &sawResult)
+	srv := fakeLocal(&sawResult)
 	defer srv.Close()
 
-	if err := run("local", srv.URL, "m", "read the file"); err != nil {
+	cfg := &config.Config{Provider: map[string]config.Provider{
+		"fake": {Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}},
+	}}
+	var out, status bytes.Buffer
+	if err := run(&out, &status, cfg, "fake/m", "read the file"); err != nil {
 		t.Fatal(err)
 	}
 	if !sawResult {
 		t.Fatal("tool result never reached the model")
+	}
+	if got := strings.TrimSpace(out.String()); got != "done" {
+		t.Fatalf("streamed output = %q", got)
+	}
+	if !strings.Contains(status.String(), "[tool] read_file") {
+		t.Fatalf("status = %q", status.String())
 	}
 }
