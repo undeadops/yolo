@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/fantasy"
@@ -36,6 +37,41 @@ type Engine struct {
 	Workspace *tools.Workspace
 	Store     *session.Store
 	MCP       *mcp.Manager // optional; its tools join the built-in ones
+
+	// Models remembers what servers report about their models (context
+	// window, vision). Created on first use if nil.
+	Models *provider.Catalog
+	once   sync.Once
+}
+
+func (e *Engine) catalog() *provider.Catalog {
+	e.once.Do(func() {
+		if e.Models == nil {
+			e.Models = provider.NewCatalog()
+		}
+	})
+	return e.Models
+}
+
+// ContextWindow returns the model's context window in tokens, or 0 when it is
+// not known yet. A window set in the config wins; otherwise it is what the
+// server reports. It never blocks: an unknown window starts a background
+// lookup, and the catalog's OnUpdate fires when the answer arrives.
+func (e *Engine) ContextWindow(modelRef string) int {
+	providerID, modelID, err := config.ParseModelRef(modelRef)
+	if err != nil {
+		return 0
+	}
+	if n := e.Config.ModelHints(providerID, modelID).ContextTokens; n > 0 {
+		return n
+	}
+	if info, ok := e.catalog().Info(providerID, modelID); ok {
+		return info.ContextTokens
+	}
+	if p, ok := e.Config.Provider[providerID]; ok {
+		e.catalog().RefreshAsync(providerID, p)
+	}
+	return 0
 }
 
 // Events are optional callbacks fired while a turn runs.
@@ -84,7 +120,8 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		return Result{}, err
 	}
 	hints := e.Config.ModelHints(providerID, modelID)
-	history = fitHistory(history, t.Prompt, hints, ev)
+	e.catalog().Refresh(ctx, providerID, pcfg) // a few seconds at most, once
+	history = fitHistory(history, t.Prompt, e.ContextWindow(t.ModelRef), ev)
 	maxSteps := hints.MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = defaultMaxSteps
@@ -131,11 +168,11 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 
 // fitHistory drops old turns when the model's context window is known and the
 // history would not fit. Stored history is untouched.
-func fitHistory(history []fantasy.Message, prompt string, hints config.Model, ev Events) []fantasy.Message {
-	if hints.ContextTokens <= 0 {
+func fitHistory(history []fantasy.Message, prompt string, window int, ev Events) []fantasy.Message {
+	if window <= 0 {
 		return history
 	}
-	budget := hints.ContextTokens*contextFillPercent/100 - requestOverhead - len(prompt)/4
+	budget := window*contextFillPercent/100 - requestOverhead - len(prompt)/4
 	kept, dropped := local.TrimHistory(history, max(budget, 0))
 	if dropped > 0 {
 		notify(ev, fmt.Sprintf("context window is small: left out the %d oldest messages", dropped))

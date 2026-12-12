@@ -50,9 +50,15 @@ func (m *Model) handleQuestionKey(msg tea.KeyPressMsg) tea.Cmd {
 		case "enter":
 			if text := strings.TrimSpace(m.input.Value()); text != "" {
 				m.input.Reset()
-				m.answerQuestion(tools.Answer{Text: text})
+				full := m.pastes.expand(text)
+				m.pastes.forget()
+				m.answerQuestion(tools.Answer{Text: full})
 			}
 			return nil
+		case "backspace":
+			if m.deletePlaceholderBeforeCursor() {
+				return nil
+			}
 		case "esc":
 			if len(q.options) == 0 {
 				m.input.Reset()
@@ -106,7 +112,7 @@ func (m *Model) answerQuestion(ans tools.Answer) {
 	q := m.question
 	m.question = nil
 	q.reply <- ans
-	reply := ans.Text
+	reply := collapseLong(ans.Text, longUserLines)
 	if ans.Dismissed {
 		reply = "(skipped)"
 	}

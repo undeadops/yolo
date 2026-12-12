@@ -67,8 +67,16 @@ and shell approvals appear in the status line: `y`, `n`, or `a` for always.
 
 Tool calls are collapsed to `+ N tools` (`⋮` while running) and answers are
 rendered as markdown. The status bar shows a working indicator with
-`esc interrupt`, and the context size (`64.3K`, plus a percentage when the
-model has `contextTokens` set in the config).
+`esc interrupt`, and the context size (`64.3K (32%)`). The window is read from
+the server when it reports one (oMLX and vLLM `max_model_len`, LM Studio
+`max_context_length`, OpenRouter `context_length`); `contextTokens` in the
+config overrides it, and is needed for providers that report nothing, such as
+Anthropic.
+
+Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to
+`[Pasted text #1 +12 lines]`. The model still receives the full text; the
+transcript keeps the compact form, and long messages show shortened there.
+Backspace right after a placeholder removes all of it.
 
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;

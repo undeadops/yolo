@@ -20,6 +20,7 @@ import (
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
 	"github.com/undeadops/yolo/internal/mcp"
+	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 )
@@ -817,5 +818,30 @@ func TestStatusBarShowsMCPHealth(t *testing.T) {
 	m.eng.MCP.Reload(context.Background())
 	if got := plain(m.statusLine(100)); !strings.Contains(got, "MCP 2/2") {
 		t.Fatalf("status after reload = %q", got)
+	}
+}
+
+func TestStatusBarUsesServerReportedWindow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"m","max_model_len":200000}]}`)
+	}))
+	defer srv.Close()
+	m, _ := newModel(t)
+	m.eng.Config.Provider["fake"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
+	m.eng.Models = provider.NewCatalog()
+	redraw := make(chan struct{}, 2)
+	m.eng.Models.OnUpdate = func() { redraw <- struct{}{} }
+	m.ctxTokens = 64265
+
+	if got := plain(m.statusLine(80)); strings.Contains(got, "%") {
+		t.Fatalf("no percentage before the window is known: %q", got)
+	}
+	select {
+	case <-redraw:
+	case <-time.After(5 * time.Second):
+		t.Fatal("window lookup never finished")
+	}
+	if got := plain(m.statusLine(80)); !strings.Contains(got, "64.3K (32%)") {
+		t.Fatalf("status = %q", got)
 	}
 }

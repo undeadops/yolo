@@ -30,6 +30,7 @@ type (
 		contextTokens int
 		err           error
 	}
+	infoMsg   struct{} // a server reported model details
 	modelsMsg struct {
 		models, problems []string
 	}
@@ -53,6 +54,7 @@ type Model struct {
 	picker   *picker
 	question *questionState
 
+	pastes    pastes
 	md        mdCache
 	showTools bool
 	dirty     bool // streamed text is waiting to be drawn on the next tick
@@ -66,6 +68,8 @@ func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) error {
 	p := tea.NewProgram(m)
 	a.Bind(p.Send)
 	m.send = p.Send
+	eng.Models = provider.NewCatalog()
+	eng.Models.OnUpdate = func() { p.Send(infoMsg{}) } // redraw when a window arrives
 	_, err := p.Run()
 	return err
 }
@@ -107,6 +111,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+	case tea.PasteMsg:
+		if m.pasteTarget() {
+			m.handlePaste(msg.Content)
+		}
+		return m, nil
 	case tickMsg:
 		if !m.busy() {
 			break
@@ -191,6 +200,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
 		return m, cmd
+	case "backspace":
+		if m.deletePlaceholderBeforeCursor() {
+			return m, nil
+		}
 	case "ctrl+t":
 		m.toggleTools()
 		return m, nil
@@ -270,6 +283,17 @@ func (m *Model) mcpCommand(arg string) tea.Cmd {
 	return nil
 }
 
+// pasteTarget reports whether a paste should reach the prompt box right now.
+func (m *Model) pasteTarget() bool {
+	switch {
+	case m.picker != nil, m.pending != nil:
+		return false
+	case m.question != nil:
+		return m.question.typing
+	}
+	return true
+}
+
 func (m *Model) toggleTools() {
 	m.showTools = !m.showTools
 	m.refresh()
@@ -331,7 +355,9 @@ func (m *Model) submit() tea.Cmd {
 	m.input.Reset()
 	m.blocks = append(m.blocks, block{kind: blockUser, text: text})
 	m.refresh()
-	return m.startTurn(text)
+	full := m.pastes.expand(text)
+	m.pastes.forget()
+	return m.startTurn(full)
 }
 
 func (m *Model) startTurn(prompt string) tea.Cmd {
