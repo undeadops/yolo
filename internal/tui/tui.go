@@ -16,7 +16,6 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
-	"github.com/undeadops/yolo/internal/instructions"
 	"github.com/undeadops/yolo/internal/provider"
 )
 
@@ -84,9 +83,6 @@ func New(eng *engine.Engine, sessionID, modelRef string) *Model {
 		if msgs, err := eng.Store.Messages(sessionID); err == nil {
 			m.blocks = fromMessages(msgs)
 		}
-	}
-	if files := eng.Instructions(); len(files) > 0 {
-		m.blocks = append(m.blocks, block{kind: blockNotice, text: "instructions: " + strings.Join(instructions.Paths(files), ", ")})
 	}
 	return m
 }
