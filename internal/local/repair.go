@@ -24,6 +24,7 @@ var toolAliases = map[string]string{
 	"find": "glob", "findfiles": "glob",
 	"ls": "list_dir", "listdir": "list_dir", "listdirectory": "list_dir", "listfiles": "list_dir", "readdir": "list_dir",
 	"search": "grep", "rg": "grep", "ripgrep": "grep", "searchfiles": "grep",
+	"ask": "ask_user", "question": "ask_user", "askquestion": "ask_user", "clarify": "ask_user", "askuserquestion": "ask_user",
 }
 
 // argAliases maps our parameter names to spellings models commonly use.
@@ -34,7 +35,9 @@ var argAliases = map[string][]string{
 	"new_string": {"new", "new_str", "newString", "new_text", "newText"},
 	"content":    {"contents", "text", "file_content", "fileContent"},
 	"pattern":    {"query", "regex", "regexp", "search"},
+	"question":   {"prompt", "query", "message", "ask"},
 	"glob":       {"include", "file_pattern", "filePattern"},
+	"options":    {"choices", "answers", "choice", "alternatives"},
 }
 
 // RepairToolCall fixes the mistakes small local models make: malformed or
@@ -148,6 +151,8 @@ func coerce(v any, prop map[string]any) any {
 		return v
 	}
 	switch prop["type"] {
+	case "array":
+		return stringList(s)
 	case "integer":
 		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
 			return n
@@ -162,4 +167,29 @@ func coerce(v any, prop map[string]any) any {
 		}
 	}
 	return v
+}
+
+// stringList reads a list a model wrote as text: a JSON array, or items split
+// on newlines, "|", ";" or ",".
+func stringList(s string) any {
+	s = strings.TrimSpace(s)
+	var arr []any
+	if json.Unmarshal([]byte(s), &arr) == nil {
+		return arr
+	}
+	sep := ","
+	for _, c := range []string{"\n", "|", ";"} {
+		if strings.Contains(s, c) {
+			sep = c
+			break
+		}
+	}
+	var out []any
+	for _, part := range strings.Split(s, sep) {
+		part = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(part), "-*•0123456789.) "))
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }

@@ -41,15 +41,16 @@ type Model struct {
 	sessionID string
 	modelRef  string
 
-	blocks  []block
-	vp      viewport.Model
-	input   textarea.Model
-	width   int
-	height  int
-	ready   bool
-	cancel  context.CancelFunc
-	pending *approvalMsg
-	picker  *picker
+	blocks   []block
+	vp       viewport.Model
+	input    textarea.Model
+	width    int
+	height   int
+	ready    bool
+	cancel   context.CancelFunc
+	pending  *approvalMsg
+	picker   *picker
+	question *questionState
 
 	md        mdCache
 	showTools bool
@@ -126,6 +127,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice(fmt.Sprintf("model %s -> %s", msg.from, msg.to))
 	case approvalMsg:
 		m.pending = &msg
+	case askMsg:
+		m.question = newQuestion(msg)
+		m.input.Reset()
 	case modelsMsg:
 		if m.picker != nil {
 			m.picker.load(msg.models, msg.problems)
@@ -133,6 +137,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.cancel = nil
 		m.pending = nil
+		m.question = nil
 		if msg.sessionID != "" {
 			m.sessionID = msg.sessionID
 		}
@@ -155,6 +160,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.picker != nil {
 		m.handlePickerKey(msg)
 		return m, nil
+	}
+	if m.question != nil {
+		return m, m.handleQuestionKey(msg)
 	}
 	if m.pending != nil {
 		return m, m.answerApproval(msg.String())

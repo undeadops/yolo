@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/undeadops/yolo/internal/tools"
 )
 
 // approvalMsg asks the UI to show a prompt; the answer goes back on reply.
@@ -56,5 +58,25 @@ func (a *Approver) Approve(ctx context.Context, action, detail string) (bool, er
 		return ans != answerNo, nil
 	case <-ctx.Done():
 		return false, ctx.Err()
+	}
+}
+
+// askMsg asks the UI to put a question to the user; the answer goes on reply.
+type askMsg struct {
+	question string
+	options  []string
+	reply    chan tools.Answer
+}
+
+// Ask implements tools.Asker the same way Approve works: hand the question to
+// the UI loop and wait for the answer.
+func (a *Approver) Ask(ctx context.Context, question string, options []string) (tools.Answer, error) {
+	reply := make(chan tools.Answer, 1)
+	a.send(askMsg{question: question, options: options, reply: reply})
+	select {
+	case ans := <-reply:
+		return ans, nil
+	case <-ctx.Done():
+		return tools.Answer{}, ctx.Err()
 	}
 }

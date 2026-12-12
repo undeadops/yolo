@@ -139,15 +139,19 @@ func execute(o options) error {
 	}
 	if interactive {
 		appr := tui.NewApprover()
-		ws.Approver = appr
+		ws.Approver, ws.Asker = appr, appr
 		if o.yes {
 			ws.Approver = permission.AllowAll{}
 		}
 		return runTUI(cfg, ws, store, mgr, o, appr)
 	}
-	ws.Approver = permission.NewPrompter(os.Stdin, os.Stderr)
+	prompter := permission.NewPrompter(os.Stdin, os.Stderr)
+	ws.Approver = prompter
 	if o.yes {
 		ws.Approver = permission.AllowAll{}
+	}
+	if isTerminal(os.Stdin) {
+		ws.Asker = prompter // with piped input there is nobody to ask
 	}
 	reportMCP(mgr, os.Stderr)
 	return run(os.Stdout, os.Stderr, cfg, ws, store, mgr, o)

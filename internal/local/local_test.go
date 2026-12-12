@@ -145,3 +145,39 @@ func TestTrimNeverSplitsToolCallFromResult(t *testing.T) {
 		t.Fatalf("must cut at the user message, not between call and result: dropped=%d kept=%+v", dropped, kept)
 	}
 }
+
+type askArgs struct {
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
+}
+
+func noopAsk(context.Context, askArgs, fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	return fantasy.NewTextResponse(""), nil
+}
+
+func TestRepairAskUser(t *testing.T) {
+	tools := []fantasy.AgentTool{fantasy.NewAgentTool("ask_user", "", noopAsk)}
+	run := func(name, input string) map[string]any {
+		t.Helper()
+		call, err := RepairToolCall(context.Background(), fantasy.ToolCallRepairOptions{
+			OriginalToolCall: fantasy.ToolCallContent{ToolName: name, Input: input}, AvailableTools: tools,
+		})
+		if err != nil {
+			t.Fatalf("%s %s: %v", name, input, err)
+		}
+		if call.ToolName != "ask_user" {
+			t.Fatalf("name = %q", call.ToolName)
+		}
+		return args(t, call)
+	}
+	got := run("askUser", `{"prompt":"Which?","choices":["a","b"]}`)
+	if got["question"] != "Which?" || len(got["options"].([]any)) != 2 {
+		t.Fatalf("aliases: %v", got)
+	}
+	for _, in := range []string{`{"question":"Q","options":"[\"a\",\"b\"]"}`, `{"question":"Q","options":"a, b"}`, `{"question":"Q","options":"1. a\n2. b"}`, `{"question":"Q","options":"a | b"}`} {
+		opts := run("question", in)["options"].([]any)
+		if len(opts) != 2 || opts[0] != "a" || opts[1] != "b" {
+			t.Errorf("%s -> %v", in, opts)
+		}
+	}
+}

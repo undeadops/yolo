@@ -39,6 +39,13 @@ the prompts. File tools stay inside the directory yolo was started in plus any
 take an optional `path`, skip `.git` and `node_modules`, and honor
 `.gitignore` files found while walking down. `bash` is not confined.
 
+`ask_user` lets the model put a question to you when it needs a decision or
+information only you have. In the UI it opens a selector (arrows or a number
+pick an option, "Type my own answer" or a question without options opens the
+prompt box, `esc` skips); in a one-shot run on a terminal it prompts with
+numbered options. With piped input there is nobody to ask, so the tool is not
+offered. The question and your answer stay in the transcript.
+
 `write_file` refuses to overwrite an existing, non-empty file the model has not
 read (or edited, or written itself) in this process, even with `-yes`; it tells
 the model to read the file first and then decide or ask.

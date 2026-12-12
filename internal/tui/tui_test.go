@@ -537,3 +537,173 @@ func TestMCPCommand(t *testing.T) {
 		t.Fatalf("status lines missing: %q", got)
 	}
 }
+
+// ask starts a question the way the engine would and delivers it to the UI.
+func ask(t *testing.T, m *Model, q string, options ...string) (*Approver, chan tools.Answer) {
+	t.Helper()
+	a := NewApprover()
+	msgs := make(chan tea.Msg, 1)
+	a.Bind(func(msg tea.Msg) { msgs <- msg })
+	answers := make(chan tools.Answer, 1)
+	go func() {
+		ans, _ := a.Ask(context.Background(), q, options)
+		answers <- ans
+	}()
+	select {
+	case msg := <-msgs:
+		m.Update(msg)
+	case <-time.After(2 * time.Second):
+		t.Fatal("question never reached the UI")
+	}
+	if m.question == nil {
+		t.Fatal("question should be showing")
+	}
+	return a, answers
+}
+
+func wait(t *testing.T, answers chan tools.Answer) tools.Answer {
+	t.Helper()
+	select {
+	case ans := <-answers:
+		return ans
+	case <-time.After(2 * time.Second):
+		t.Fatal("no answer delivered")
+	}
+	return tools.Answer{}
+}
+
+func TestQuestionPickOptionWithArrowsAndEnter(t *testing.T) {
+	m, _ := newModel(t)
+	_, answers := ask(t, m, "Which wedge?", "Tour", "Forged")
+	view := plain(m.View().Content)
+	for _, want := range []string{"Question", "Which wedge?", "1. Tour", "2. Forged", "Type my own answer"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view missing %q:\n%s", want, view)
+		}
+	}
+	if !strings.Contains(plain(m.statusLine(100)), "asking you a question") {
+		t.Fatal("status should say a question is open")
+	}
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m.Update(press("enter"))
+	if got := wait(t, answers); got.Text != "Forged" || got.Dismissed {
+		t.Fatalf("answer = %+v", got)
+	}
+	if m.question != nil {
+		t.Fatal("question should be closed")
+	}
+	last := m.blocks[len(m.blocks)-1]
+	if last.kind != blockQuestion || !strings.Contains(last.text, "Which wedge?") || !strings.HasSuffix(last.text, "Forged") {
+		t.Fatalf("exchange not recorded: %+v", last)
+	}
+}
+
+func TestQuestionNumberKeyPicksDirectly(t *testing.T) {
+	m, _ := newModel(t)
+	_, answers := ask(t, m, "Pick", "one", "two", "three")
+	m.Update(press("9")) // out of range: ignored
+	if m.question == nil {
+		t.Fatal("an out-of-range number must not answer")
+	}
+	m.Update(press("3"))
+	if got := wait(t, answers); got.Text != "three" {
+		t.Fatalf("answer = %+v", got)
+	}
+}
+
+func TestQuestionTypeOwnAnswer(t *testing.T) {
+	m, _ := newModel(t)
+	_, answers := ask(t, m, "Which?", "a", "b")
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp})) // wraps to "type my own"
+	m.Update(press("enter"))
+	if !m.question.typing {
+		t.Fatal("selecting the last entry should switch to typing")
+	}
+	typeText(m, "something else")
+	m.Update(press("enter"))
+	if got := wait(t, answers); got.Text != "something else" {
+		t.Fatalf("answer = %+v", got)
+	}
+	if m.input.Value() != "" {
+		t.Fatal("the prompt box should be cleared")
+	}
+}
+
+func TestQuestionWithoutOptionsGoesStraightToTyping(t *testing.T) {
+	m, _ := newModel(t)
+	_, answers := ask(t, m, "Name?")
+	if !m.question.typing {
+		t.Fatal("no options means free text")
+	}
+	m.Update(press("enter")) // empty answer is ignored
+	if m.question == nil {
+		t.Fatal("an empty answer must not close the question")
+	}
+	typeText(m, "Ada")
+	m.Update(press("enter"))
+	if got := wait(t, answers); got.Text != "Ada" {
+		t.Fatalf("answer = %+v", got)
+	}
+}
+
+func TestQuestionEscSkipsOrGoesBack(t *testing.T) {
+	m, _ := newModel(t)
+	_, answers := ask(t, m, "Pick", "a")
+	m.Update(press("enter")) // selects "a"? cursor 0 is the option
+	if got := wait(t, answers); got.Text != "a" {
+		t.Fatalf("sanity: %+v", got)
+	}
+
+	// typing mode with choices: esc returns to the choices, a second esc skips.
+	_, answers = ask(t, m, "Pick", "a")
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m.Update(press("enter"))
+	if !m.question.typing {
+		t.Fatal("expected typing mode")
+	}
+	m.Update(press("esc"))
+	if m.question == nil || m.question.typing {
+		t.Fatal("esc in typing mode should go back to the choices")
+	}
+	m.Update(press("esc"))
+	if got := wait(t, answers); !got.Dismissed {
+		t.Fatalf("esc on the choices skips: %+v", got)
+	}
+	if last := m.blocks[len(m.blocks)-1]; !strings.Contains(last.text, "(skipped)") {
+		t.Fatalf("skip not recorded: %+v", last)
+	}
+
+	// free-text question: esc skips right away.
+	_, answers = ask(t, m, "Name?")
+	m.Update(press("esc"))
+	if got := wait(t, answers); !got.Dismissed {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestQuestionCancelledByTurnEnd(t *testing.T) {
+	m, _ := newModel(t)
+	a := NewApprover()
+	msgs := make(chan tea.Msg, 1)
+	a.Bind(func(msg tea.Msg) { msgs <- msg })
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { _, err := a.Ask(ctx, "q", []string{"a"}); errc <- err }()
+	m.Update(<-msgs)
+	cancel()
+	if err := <-errc; err == nil {
+		t.Fatal("cancelling the turn must release a waiting question")
+	}
+	m.Update(doneMsg{err: context.Canceled})
+	if m.question != nil {
+		t.Fatal("a finished turn closes its question")
+	}
+}
+
+func TestQuestionBlockRenders(t *testing.T) {
+	var md mdCache
+	out := plain(render([]block{{kind: blockQuestion, text: "Which?\nTour"}}, renderOpts{width: 40, md: &md}))
+	if !strings.Contains(out, "Which?") || !strings.Contains(out, "Tour") {
+		t.Fatalf("out = %q", out)
+	}
+}

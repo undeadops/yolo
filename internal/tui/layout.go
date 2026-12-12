@@ -55,8 +55,11 @@ func (m *Model) View() tea.View {
 		return tea.NewView("starting…")
 	}
 	body := m.vp.View()
-	if m.picker != nil {
+	switch {
+	case m.picker != nil:
 		body = m.picker.view(m.width, m.vp.Height())
+	case m.question != nil:
+		body = m.question.view(m.width, m.vp.Height())
 	}
 	var v tea.View
 	v.AltScreen = true
@@ -96,6 +99,8 @@ func (m *Model) statusLine(width int) string {
 	switch {
 	case m.picker != nil:
 		left = dimStyle.Render("esc cancel")
+	case m.question != nil:
+		left = warnStyle.Render("the model is asking you a question")
 	case m.pending != nil:
 		left = warnStyle.Render(truncateRunes(
 			fmt.Sprintf("allow %s? %s   [y]es [n]o [a]lways", m.pending.action, oneLine(m.pending.detail)), max(width-2, 10)))
