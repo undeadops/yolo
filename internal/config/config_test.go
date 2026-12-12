@@ -1,0 +1,66 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeFile(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoadOverlaysProjectFile(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{
+		"model": "omlx/a",
+		"provider": {"omlx": {"type": "openai-compat", "options": {"baseURL": "http://u/v1"}}}
+	}`)
+	writeFile(t, dir, "yolo.json", `{
+		"model": "omlx/b",
+		"provider": {"omlx": {"type": "openai-compat", "options": {"baseURL": "http://p/v1"}}}
+	}`)
+	t.Chdir(dir)
+
+	cfg, err := Load(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model != "omlx/b" || cfg.Provider["omlx"].Options.BaseURL != "http://p/v1" {
+		t.Fatalf("project file did not win: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsBadProvider(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{"provider": {"x": {"type": "openai-compat"}}}`)
+	t.Chdir(dir)
+	if _, err := Load(user); err == nil {
+		t.Fatal("expected error for missing baseURL")
+	}
+}
+
+func TestParseModelRef(t *testing.T) {
+	p, m, err := ParseModelRef("omlx/org/model-7b")
+	if err != nil || p != "omlx" || m != "org/model-7b" {
+		t.Fatalf("got %q %q %v", p, m, err)
+	}
+	if _, _, err := ParseModelRef("nomodel"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestResolveSecret(t *testing.T) {
+	t.Setenv("YOLO_TEST_KEY", "s3cret")
+	if got := ResolveSecret("env:YOLO_TEST_KEY"); got != "s3cret" {
+		t.Fatalf("got %q", got)
+	}
+	if got := ResolveSecret("literal"); got != "literal" {
+		t.Fatalf("got %q", got)
+	}
+}
