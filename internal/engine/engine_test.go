@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -97,5 +99,160 @@ func TestSmallContextTrimsSentHistoryOnly(t *testing.T) {
 	msgs, _ := eng.Store.Messages(res.SessionID)
 	if len(msgs) != 4 {
 		t.Fatalf("stored history must stay complete, got %d messages", len(msgs))
+	}
+}
+
+func sseEvent(w io.Writer, event, data string) {
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
+}
+
+// TestSessionMovesFromLocalToAnthropic starts a session on an OpenAI-compatible
+// server with a tool call, then continues it on an Anthropic endpoint and
+// checks the replayed history is well formed for Anthropic: tool_use and
+// tool_result blocks that pair up.
+func TestSessionMovesFromLocalToAnthropic(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if strings.Contains(string(b), "file-contents-42") {
+			chunk(w, `{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"read it"},"finish_reason":"stop"}]}`)
+		} else {
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"f.txt\"}"}}]}}]}`)
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+		}
+		chunk(w, "[DONE]")
+	}))
+	defer local.Close()
+
+	var anthropicBody string
+	claude := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		anthropicBody = string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		sseEvent(w, "message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-test","usage":{"input_tokens":1,"output_tokens":1}}}`)
+		sseEvent(w, "content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)
+		sseEvent(w, "content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"claude here"}}`)
+		sseEvent(w, "content_block_stop", `{"type":"content_block_stop","index":0}`)
+		sseEvent(w, "message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`)
+		sseEvent(w, "message_stop", `{"type":"message_stop"}`)
+	}))
+	defer claude.Close()
+
+	eng := newEngine(t, local.URL, config.Model{})
+	eng.Config.Provider["claude"] = config.Provider{
+		Type:    config.TypeAnthropic,
+		Options: config.Options{BaseURL: claude.URL, APIKey: "test-key"},
+	}
+	if err := os.WriteFile(filepath.Join(eng.Workspace.Root, "f.txt"), []byte("file-contents-42"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "read f.txt"}, Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text strings.Builder
+	_, err = eng.Run(context.Background(),
+		Turn{SessionID: res.SessionID, ModelRef: "claude/claude-test", Prompt: "and now?"},
+		Events{Text: func(d string) { text.WriteString(d) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text.String() != "claude here" {
+		t.Fatalf("streamed %q", text.String())
+	}
+
+	var req struct {
+		Model    string `json:"model"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type      string `json:"type"`
+				ID        string `json:"id"`
+				ToolUseID string `json:"tool_use_id"`
+				Name      string `json:"name"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(anthropicBody), &req); err != nil {
+		t.Fatalf("bad request body: %v\n%s", err, anthropicBody)
+	}
+	if req.Model != "claude-test" {
+		t.Fatalf("model = %q", req.Model)
+	}
+	var useID, resultID string
+	var order []string
+	for _, m := range req.Messages {
+		for _, c := range m.Content {
+			order = append(order, m.Role+":"+c.Type)
+			switch c.Type {
+			case "tool_use":
+				useID = c.ID
+				if c.Name != "read_file" {
+					t.Errorf("tool name = %q", c.Name)
+				}
+			case "tool_result":
+				resultID = c.ToolUseID
+			}
+		}
+	}
+	if useID == "" || useID != resultID {
+		t.Fatalf("tool_use %q and tool_result %q must pair up; sequence %v", useID, resultID, order)
+	}
+	if !strings.Contains(anthropicBody, "file-contents-42") {
+		t.Fatal("tool output missing from replayed history")
+	}
+	last := req.Messages[len(req.Messages)-1]
+	if last.Role != "user" {
+		t.Fatalf("request must end on a user turn, got %q (sequence %v)", last.Role, order)
+	}
+}
+
+// TestSessionMovesFromAnthropicToLocal covers Claude replies that carry signed
+// thinking blocks, which a local server must never be sent as-is.
+func TestSessionMovesFromAnthropicToLocal(t *testing.T) {
+	claude := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		sseEvent(w, "message_start", `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-test","usage":{"input_tokens":1,"output_tokens":1}}}`)
+		sseEvent(w, "content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`)
+		sseEvent(w, "content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"secret-reasoning"}}`)
+		sseEvent(w, "content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-xyz"}}`)
+		sseEvent(w, "content_block_stop", `{"type":"content_block_stop","index":0}`)
+		sseEvent(w, "content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`)
+		sseEvent(w, "content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"from claude"}}`)
+		sseEvent(w, "content_block_stop", `{"type":"content_block_stop","index":1}`)
+		sseEvent(w, "message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`)
+		sseEvent(w, "message_stop", `{"type":"message_stop"}`)
+	}))
+	defer claude.Close()
+
+	var localBody string
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		localBody = string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"local here"},"finish_reason":"stop"}]}`)
+		chunk(w, "[DONE]")
+	}))
+	defer local.Close()
+
+	eng := newEngine(t, local.URL, config.Model{})
+	eng.Config.Provider["claude"] = config.Provider{
+		Type:    config.TypeAnthropic,
+		Options: config.Options{BaseURL: claude.URL, APIKey: "test-key"},
+	}
+	res, err := eng.Run(context.Background(), Turn{ModelRef: "claude/claude-test", Prompt: "hi"}, Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Run(context.Background(), Turn{SessionID: res.SessionID, ModelRef: "fake/m", Prompt: "again"}, Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(localBody, "from claude") {
+		t.Fatalf("assistant text missing: %s", localBody)
+	}
+	if strings.Contains(localBody, "sig-xyz") {
+		t.Fatalf("Anthropic thinking signature leaked to the local server: %s", localBody)
 	}
 }
