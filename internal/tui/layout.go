@@ -142,13 +142,7 @@ func (m *Model) spinner() string {
 	return b.String()
 }
 
-func (m *Model) contextWindow() int {
-	id, name, err := config.ParseModelRef(m.modelRef)
-	if err != nil {
-		return 0
-	}
-	return m.eng.Config.ModelHints(id, name).ContextTokens
-}
+func (m *Model) contextWindow() int { return m.eng.ContextWindow(m.modelRef) }
 
 func (m *Model) contextPercent() (int, bool) {
 	window := m.contextWindow()

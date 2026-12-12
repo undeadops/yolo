@@ -42,7 +42,7 @@ func render(blocks []block, o renderOpts) string {
 		b := blocks[i]
 		switch b.kind {
 		case blockUser:
-			parts = append(parts, bar(b.text, o.width, colAccent))
+			parts = append(parts, bar(collapseLong(b.text, longUserLines), o.width, colAccent))
 		case blockAssistant:
 			parts = append(parts, o.md.render(b.text, o.width))
 		case blockTool:

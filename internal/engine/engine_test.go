@@ -19,6 +19,7 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/mcp"
+	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 )
@@ -38,7 +39,9 @@ func newEngine(t *testing.T, url string, hints config.Model) *Engine {
 			Models:  map[string]config.Model{"m": hints},
 		},
 	}}
-	return &Engine{Config: cfg, Workspace: &tools.Workspace{Root: t.TempDir()}, Store: store}
+	models := provider.NewCatalog()
+	models.Seed("fake", nil) // these tests' servers only speak chat; skip the /models lookup
+	return &Engine{Config: cfg, Workspace: &tools.Workspace{Root: t.TempDir()}, Store: store, Models: models}
 }
 
 func chunk(w io.Writer, body string) {
@@ -430,5 +433,84 @@ func TestNoAskUserWithoutAsker(t *testing.T) {
 	}
 	if strings.Contains(body, "ask_user") {
 		t.Fatalf("nobody to ask, so the tool must not be offered: %s", body)
+	}
+}
+
+// windowServer serves /models with a context window and streams a long reply
+// to anything else.
+func windowServer(t *testing.T, window int, bodies *[]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			fmt.Fprintf(w, `{"data":[{"id":"m","max_model_len":%d}]}`, window)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		*bodies = append(*bodies, string(b))
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"`+strings.Repeat("a", 6000)+`"},"finish_reason":"stop"}]}`)
+		chunk(w, "[DONE]")
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestServerReportedWindowTrimsHistory(t *testing.T) {
+	var bodies []string
+	srv := windowServer(t, 5000, &bodies)
+	eng := newEngine(t, srv.URL, config.Model{}) // no window in the config
+	eng.Models = provider.NewCatalog()
+	eng.Config.Provider["fake"] = config.Provider{
+		Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL},
+	}
+
+	res, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "first-prompt"}, Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	if _, err := eng.Run(context.Background(), Turn{SessionID: res.SessionID, ModelRef: "fake/m", Prompt: "second-prompt"},
+		Events{Notice: func(s string) { notices = append(notices, s) }}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(bodies[1], "first-prompt") || !strings.Contains(bodies[1], "second-prompt") {
+		t.Fatalf("the discovered 5000-token window should have dropped the old turn")
+	}
+	if len(notices) != 1 {
+		t.Fatalf("notices = %v", notices)
+	}
+}
+
+func TestContextWindowPrecedence(t *testing.T) {
+	var bodies []string
+	srv := windowServer(t, 100000, &bodies)
+	eng := newEngine(t, srv.URL, config.Model{})
+	eng.Config.Provider["fake"] = config.Provider{
+		Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL},
+		Models: map[string]config.Model{"m": {}, "pinned": {ContextTokens: 1234}},
+	}
+	updated := make(chan struct{}, 4)
+	eng.Models = provider.NewCatalog()
+	eng.Models.OnUpdate = func() { updated <- struct{}{} }
+
+	if n := eng.ContextWindow("fake/m"); n != 0 {
+		t.Fatalf("unknown until the server answers, got %d", n)
+	}
+	select {
+	case <-updated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the background lookup never finished")
+	}
+	if n := eng.ContextWindow("fake/m"); n != 100000 {
+		t.Fatalf("discovered window = %d", n)
+	}
+	if n := eng.ContextWindow("fake/pinned"); n != 1234 {
+		t.Fatalf("a configured window must win, got %d", n)
+	}
+	if n := eng.ContextWindow("nonsense"); n != 0 {
+		t.Fatalf("bad ref = %d", n)
+	}
+	if n := eng.ContextWindow("nosuch/m"); n != 0 {
+		t.Fatalf("unknown provider = %d", n)
 	}
 }

@@ -82,6 +82,10 @@ func TestStreamingToolLoop(t *testing.T) {
 // echoServer streams a fixed answer and records every request body.
 func echoServer(bodies *[]string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // the model-info lookup
+			http.NotFound(w, r)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		*bodies = append(*bodies, string(body))
 		sse(w,
