@@ -66,11 +66,11 @@ func TestDiscoverModelInfoUnderstandsServerFlavors(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]ModelInfo{
-		"omlx-llm":   {ID: "omlx-llm", ContextTokens: 262144},
-		"omlx-vlm":   {ID: "omlx-vlm", ContextTokens: 128000, Vision: true},
-		"lmstudio":   {ID: "lmstudio", ContextTokens: 32768, Vision: true},
-		"openrouter": {ID: "openrouter", ContextTokens: 200000, Vision: true},
-		"caps":       {ID: "caps", ContextTokens: 8192, Vision: true},
+		"omlx-llm":   {ID: "omlx-llm", ContextTokens: 262144, VisionKnown: true},
+		"omlx-vlm":   {ID: "omlx-vlm", ContextTokens: 128000, Vision: true, VisionKnown: true},
+		"lmstudio":   {ID: "lmstudio", ContextTokens: 32768, Vision: true, VisionKnown: true},
+		"openrouter": {ID: "openrouter", ContextTokens: 200000, Vision: true, VisionKnown: true},
+		"caps":       {ID: "caps", ContextTokens: 8192, Vision: true, VisionKnown: true},
 		"bare":       {ID: "bare"},
 	}
 	if len(infos) != len(want) {

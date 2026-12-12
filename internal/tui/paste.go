@@ -15,7 +15,7 @@ const (
 
 var (
 	placeholderRE    = regexp.MustCompile(`\[Pasted text #(\d+) \+\d+ lines?\]`)
-	placeholderEndRE = regexp.MustCompile(`\[Pasted text #\d+ \+\d+ lines?\]$`)
+	placeholderEndRE = regexp.MustCompile(`\[(Pasted text #\d+ \+\d+ lines?|Image #\d+)\]$`)
 )
 
 // pastes holds the text behind each "[Pasted text #N +M lines]" placeholder in

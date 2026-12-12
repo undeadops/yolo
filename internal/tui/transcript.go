@@ -106,6 +106,8 @@ func fromMessages(msgs []fantasy.Message) []block {
 				case fantasy.MessageRoleAssistant:
 					blocks = append(blocks, block{kind: blockAssistant, text: p.Text})
 				}
+			case fantasy.FilePart:
+				blocks = append(blocks, block{kind: blockNotice, text: "image attached (" + p.MediaType + ")"})
 			case fantasy.ToolCallPart:
 				blocks = append(blocks, block{kind: blockTool, text: toolLine(p.ToolName, p.Input)})
 			}

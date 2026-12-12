@@ -181,3 +181,15 @@ func TestRepairAskUser(t *testing.T) {
 		}
 	}
 }
+
+func TestImagesCountAsAFlatCostNotTheirBytes(t *testing.T) {
+	img := fantasy.NewUserMessage("what is this", fantasy.FilePart{MediaType: "image/png", Data: make([]byte, 2<<20)})
+	got := EstimateTokens([]fantasy.Message{img})
+	if got < imageTokens || got > imageTokens+100 {
+		t.Fatalf("a 2 MB image should cost about %d tokens, got %d", imageTokens, got)
+	}
+	plain := EstimateTokens([]fantasy.Message{fantasy.NewUserMessage("what is this")})
+	if extra := got - plain; extra < imageTokens || extra > imageTokens+60 {
+		t.Fatalf("the image should add about %d tokens, added %d", imageTokens, extra)
+	}
+}

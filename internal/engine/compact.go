@@ -81,6 +81,29 @@ func (e *Engine) loadLive(sessionID string) (liveHistory, error) {
 	return h, nil
 }
 
+// withoutImages swaps every image for a note, for a model that cannot see them.
+func (h liveHistory) withoutImages() liveHistory {
+	rows := make([]session.Row, len(h.rows))
+	copy(rows, h.rows)
+	for i, r := range rows {
+		var content []fantasy.MessagePart
+		for j, part := range r.Message.Content {
+			if _, isImage := part.(fantasy.FilePart); !isImage {
+				continue
+			}
+			if content == nil {
+				content = append([]fantasy.MessagePart(nil), r.Message.Content...)
+			}
+			content[j] = fantasy.TextPart{Text: "[image omitted: this model cannot see images]"}
+		}
+		if content != nil {
+			rows[i].Message.Content = content
+		}
+	}
+	h.rows = rows
+	return h
+}
+
 // messages builds the model's view: a summary exchange standing in for the
 // compacted part, then the live messages.
 func (h liveHistory) messages() []fantasy.Message {
@@ -247,6 +270,8 @@ func renderForSummary(prior string, old []session.Row, budget int) string {
 					text = text[:limit] + " […]"
 				}
 				parts = append(parts, who+": "+text)
+			case fantasy.FilePart:
+				parts = append(parts, "User attached an image")
 			case fantasy.ToolCallPart:
 				parts = append(parts, fmt.Sprintf("Assistant called %s %s", p.ToolName, shorten(p.Input, 400)))
 			case fantasy.ToolResultPart:

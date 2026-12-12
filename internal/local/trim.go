@@ -13,13 +13,44 @@ const bytesPerToken = 4
 func EstimateTokens(msgs []fantasy.Message) int {
 	total := 0
 	for _, m := range msgs {
-		body, err := json.Marshal(m)
+		body, err := json.Marshal(withoutImageData(m))
 		if err != nil {
 			continue
 		}
-		total += len(body) / bytesPerToken
+		total += len(body)/bytesPerToken + imageTokens*countImages(m)
 	}
 	return total
+}
+
+// imageTokens is a flat charge per image: providers bill by pixels, and a
+// full-size screenshot costs roughly this much. The raw bytes are not counted,
+// since base64 would make one image look like hundreds of thousands of tokens.
+const imageTokens = 1500
+
+func countImages(m fantasy.Message) int {
+	n := 0
+	for _, part := range m.Content {
+		if _, ok := part.(fantasy.FilePart); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func withoutImageData(m fantasy.Message) fantasy.Message {
+	if countImages(m) == 0 {
+		return m
+	}
+	parts := make([]fantasy.MessagePart, len(m.Content))
+	for i, part := range m.Content {
+		if fp, ok := part.(fantasy.FilePart); ok {
+			fp.Data = nil
+			part = fp
+		}
+		parts[i] = part
+	}
+	m.Content = parts
+	return m
 }
 
 // TrimHistory drops the oldest turns until msgs fits budget tokens, dropping

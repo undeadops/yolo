@@ -40,6 +40,7 @@ type ModelInfo struct {
 	ID            string
 	ContextTokens int  // the context window
 	Vision        bool // accepts images
+	VisionKnown   bool // the server said either way; false means it did not say
 }
 
 // DiscoverModels lists model ids from an OpenAI-compatible GET {baseURL}/models.
@@ -104,6 +105,7 @@ type rawModel struct {
 
 func (m rawModel) info() ModelInfo {
 	info := ModelInfo{ID: m.ID}
+	info.VisionKnown = m.ModelType != "" || m.Type != "" || len(m.Capabilities) > 0 || len(m.Architecture.InputModalities) > 0
 	for _, n := range []int{m.MaxModelLen, m.ContextLength, m.MaxContextLength, m.ContextWindow} {
 		if n > 0 {
 			info.ContextTokens = n

@@ -76,6 +76,9 @@ type Model struct {
 	ToolOutputBytes int `json:"toolOutputBytes"`
 	// MaxSteps caps tool-call rounds in one turn (default 50).
 	MaxSteps int `json:"maxSteps"`
+	// Vision says whether the model accepts images, for servers that do not
+	// report it. Left out, yolo asks the server.
+	Vision *bool `json:"vision,omitempty"`
 }
 
 // ModelHints returns the hints for provider/model, or zero hints.

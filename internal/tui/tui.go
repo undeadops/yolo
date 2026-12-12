@@ -59,6 +59,7 @@ type Model struct {
 	question *questionState
 
 	pastes    pastes
+	images    attachments
 	md        mdCache
 	showTools bool
 	dirty     bool // streamed text is waiting to be drawn on the next tick
@@ -116,8 +117,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	case tea.PasteMsg:
-		if m.pasteTarget() {
-			m.handlePaste(msg.Content)
+		if !m.pasteTarget() {
+			return m, nil
+		}
+		if m.question == nil {
+			if paths := imagePaths(msg.Content); len(paths) > 0 {
+				cmds := make([]tea.Cmd, len(paths))
+				for i, path := range paths {
+					cmds[i] = loadImageFile(path)
+				}
+				return m, tea.Batch(cmds...)
+			}
+		}
+		m.handlePaste(msg.Content)
+		return m, nil
+	case imageReady:
+		if m.question == nil {
+			m.attach(msg)
 		}
 		return m, nil
 	case tickMsg:
@@ -220,6 +236,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.deletePlaceholderBeforeCursor() {
 			return m, nil
 		}
+	case "ctrl+v":
+		return m, pasteClipboardImage()
 	case "ctrl+t":
 		m.toggleTools()
 		return m, nil
@@ -389,18 +407,26 @@ func (m *Model) submit() tea.Cmd {
 		m.notice("no model selected: type /model to list them, then /model provider/model (or set \"model\" in the config). Your message is still in the box.")
 		return nil
 	}
+	images := m.images.referenced(text)
+	if len(images) > 0 {
+		if why := m.visionRefusal(); why != "" {
+			m.notice(why + " Your message is still in the box.")
+			return nil
+		}
+	}
 	m.input.Reset()
 	m.blocks = append(m.blocks, block{kind: blockUser, text: text})
 	m.refresh()
 	full := m.pastes.expand(text)
 	m.pastes.forget()
-	return m.startTurn(full)
+	m.images.clear()
+	return m.startTurn(full, fileParts(images))
 }
 
-func (m *Model) startTurn(prompt string) tea.Cmd {
+func (m *Model) startTurn(prompt string, images []fantasy.FilePart) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
-	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: prompt}
+	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: prompt, Images: images}
 	send := m.send
 	run := func() tea.Msg {
 		res, err := m.eng.Run(ctx, turn, engine.Events{
@@ -436,13 +462,15 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.mcpCommand(arg)
 	case "/compact":
 		return m.compactCommand()
+	case "/image":
+		return m.imageCommand(arg)
 	case "/sessions":
 		m.listSessions()
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /mcp [reload|NAME]  /quit\n" +
-			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details")
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /image PATH  /mcp [reload|NAME]  /quit\n" +
+			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
 	}
 	return nil
 }

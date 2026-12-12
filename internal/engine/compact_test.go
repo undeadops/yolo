@@ -312,3 +312,10 @@ func TestRenderForSummary(t *testing.T) {
 		t.Fatal("an over-long input should drop the oldest part and say so")
 	}
 }
+
+func TestRenderForSummaryNotesImages(t *testing.T) {
+	rows := []session.Row{{Message: fantasy.NewUserMessage("see", fantasy.FilePart{MediaType: "image/png", Data: []byte("x")})}}
+	if out := renderForSummary("", rows, 10000); !strings.Contains(out, "User attached an image") || strings.Contains(out, "base64") {
+		t.Fatalf("out = %q", out)
+	}
+}
