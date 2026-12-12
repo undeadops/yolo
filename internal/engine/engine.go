@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"strings"
+	"time"
 
 	"charm.land/fantasy"
 
@@ -24,8 +27,6 @@ const (
 	// contextFill is the share of the window history may use.
 	contextFillPercent = 75
 )
-
-const systemPrompt = "You are a terse coding assistant. Work inside the current directory using your tools."
 
 type Engine struct {
 	Config    *config.Config
@@ -83,7 +84,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	ws := *e.Workspace
 	ws.MaxOutput = hints.ToolOutputBytes
 	agent := fantasy.NewAgent(model,
-		fantasy.WithSystemPrompt(systemPrompt),
+		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now())),
 		fantasy.WithTools(ws.All()...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
@@ -167,6 +168,23 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
 		msgs = append(msgs, step.Messages...)
 	}
 	return Result{SessionID: id}, e.Store.Append(id, t.ModelRef, msgs)
+}
+
+// SystemPrompt tells the model where it is and that it can act, so it uses
+// its tools instead of asking the user to run commands.
+func SystemPrompt(ws *tools.Workspace, now time.Time) string {
+	var b strings.Builder
+	b.WriteString("You are yolo, a terse coding assistant running in the user's terminal. ")
+	b.WriteString("You can read and change files and run shell commands on their machine through your tools. ")
+	b.WriteString("When a question depends on the machine or project (the working directory, files, git state, command output), use a tool to find out; never ask the user to run a command you can run yourself, and never claim you lack access.\n\n")
+	fmt.Fprintf(&b, "Working directory: %s\n", ws.Root)
+	if len(ws.ExtraRoots) > 0 {
+		fmt.Fprintf(&b, "Also allowed: %s\n", strings.Join(ws.ExtraRoots, ", "))
+	}
+	fmt.Fprintf(&b, "Platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(&b, "Date: %s\n\n", now.Format("2006-01-02"))
+	b.WriteString("Relative paths resolve against the working directory. Writes, edits and shell commands ask the user for approval; if one is denied, do not retry it, ask what they would like instead. Keep answers short.")
+	return b.String()
 }
 
 // FindSession picks the session to continue: an explicit id, the latest in

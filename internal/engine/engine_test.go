@@ -256,3 +256,26 @@ func TestSessionMovesFromAnthropicToLocal(t *testing.T) {
 		t.Fatalf("Anthropic thinking signature leaked to the local server: %s", localBody)
 	}
 }
+
+func TestSystemPromptReachesModel(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		chunk(w, "[DONE]")
+	}))
+	defer srv.Close()
+	eng := newEngine(t, srv.URL, config.Model{})
+	eng.Workspace.ExtraRoots = []string{"/opt/extra"}
+
+	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "pwd?"}, Events{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Working directory: " + eng.Workspace.Root, "/opt/extra", "never ask the user to run a command"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("request missing %q", want)
+		}
+	}
+}
