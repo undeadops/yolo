@@ -19,4 +19,11 @@ Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 yolo "summarize go.mod"
 yolo -model claude/claude-sonnet-5-5 "summarize go.mod"
 yolo -model omlx/x -models        # list models the omlx server offers
+yolo -yes "run the tests and fix failures"   # skip approval prompts
 ```
+
+## Tools
+
+`read_file`, `glob`, `grep` run freely. `write_file`, `edit_file` and `bash`
+ask first (`y`, `n`, or `a` to allow that tool for the session); `-yes` skips
+the prompts. File tools cannot leave the directory yolo was started in.

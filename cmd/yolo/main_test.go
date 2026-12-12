@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/tools"
 )
 
 func sse(w http.ResponseWriter, chunks ...string) {
@@ -49,7 +50,7 @@ func TestStreamingToolLoop(t *testing.T) {
 		"fake": {Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}},
 	}}
 	var out, status bytes.Buffer
-	if err := run(&out, &status, cfg, "fake/m", "read the file"); err != nil {
+	if err := run(&out, &status, cfg, &tools.Workspace{Root: "."}, "fake/m", "read the file"); err != nil {
 		t.Fatal(err)
 	}
 	if !sawResult {
