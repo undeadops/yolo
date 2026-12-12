@@ -274,7 +274,7 @@ func TestSystemPromptReachesModel(t *testing.T) {
 	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "pwd?"}, Events{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Working directory: " + eng.Workspace.Root, "/opt/extra", "never ask the user to run a command"} {
+	for _, want := range []string{"Working directory: " + eng.Workspace.Root, "/opt/extra", "never ask the user to run a command", "Match the surrounding comment density", "Investigate (read the file"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("request missing %q", want)
 		}

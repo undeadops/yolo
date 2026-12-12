@@ -83,6 +83,9 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if maxSteps <= 0 {
 		maxSteps = defaultMaxSteps
 	}
+	if e.Workspace.Seen == nil {
+		e.Workspace.Seen = tools.NewSeenFiles()
+	}
 	ws := *e.Workspace
 	ws.MaxOutput = hints.ToolOutputBytes
 	agent := fantasy.NewAgent(model,
@@ -192,7 +195,12 @@ func SystemPrompt(ws *tools.Workspace, now time.Time, standing string) string {
 	}
 	fmt.Fprintf(&b, "Platform: %s/%s\n", runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(&b, "Date: %s\n\n", now.Format("2006-01-02"))
-	b.WriteString("Relative paths resolve against the working directory. Writes, edits and shell commands ask the user for approval; if one is denied, do not retry it, ask what they would like instead. Keep answers short.")
+	b.WriteString("Relative paths resolve against the working directory. Writes, edits and shell commands ask the user for approval; if one is denied, do not retry it, ask what they would like instead. Keep answers short.\n\n")
+	b.WriteString("Working in codebases:\n")
+	b.WriteString("- Match the structure, naming, style and patterns of the surrounding code.\n")
+	b.WriteString("- Match the surrounding comment density: where the code has none, add none. Comment only behavior that is not obvious from the code.\n")
+	b.WriteString("- Treat unfamiliar files and changes as the user's work in progress. Investigate (read the file, check git status or diff) before deleting or overwriting them.\n")
+	b.WriteString("- Instructions from the user or the project take precedence over these defaults.")
 	if standing != "" {
 		b.WriteString("\n\n" + standing)
 	}

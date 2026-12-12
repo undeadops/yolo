@@ -39,6 +39,10 @@ the prompts. File tools stay inside the directory yolo was started in plus any
 take an optional `path`, skip `.git` and `node_modules`, and honor
 `.gitignore` files found while walking down. `bash` is not confined.
 
+`write_file` refuses to overwrite an existing, non-empty file the model has not
+read (or edited, or written itself) in this process, even with `-yes`; it tells
+the model to read the file first and then decide or ask.
+
 ## Sessions
 
 Every run is saved to SQLite at `$XDG_DATA_HOME/yolo/yolo.db` (default

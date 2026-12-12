@@ -25,6 +25,7 @@ func (w *Workspace) readFile(_ context.Context, in readInput, _ fantasy.ToolCall
 	if err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
+	w.Seen.add(path)
 	text := string(data)
 	if in.Offset > 0 || in.Limit > 0 {
 		text = sliceLines(text, in.Offset, in.Limit)
@@ -55,7 +56,14 @@ func (w *Workspace) writeFile(ctx context.Context, in writeInput, _ fantasy.Tool
 	if err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
-	ok, err := w.approve(ctx, "write_file", fmt.Sprintf("%s (%d bytes)", in.Path, len(in.Content)))
+	detail := fmt.Sprintf("%s (%d bytes)", in.Path, len(in.Content))
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		if !w.Seen.has(path) {
+			return fantasy.NewTextErrorResponse(in.Path + " already exists and you have not read it. Read it with read_file first, then decide whether to overwrite it, edit it, or ask the user."), nil
+		}
+		detail += " - overwrites existing file"
+	}
+	ok, err := w.approve(ctx, "write_file", detail)
 	if err != nil {
 		return fantasy.ToolResponse{}, err
 	}
@@ -68,6 +76,7 @@ func (w *Workspace) writeFile(ctx context.Context, in writeInput, _ fantasy.Tool
 	if err := os.WriteFile(path, []byte(in.Content), 0o644); err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
+	w.Seen.add(path)
 	return fantasy.NewTextResponse("wrote " + in.Path), nil
 }
 
@@ -107,6 +116,7 @@ func (w *Workspace) editFile(ctx context.Context, in editInput, _ fantasy.ToolCa
 	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
+	w.Seen.add(path)
 	return fantasy.NewTextResponse("edited " + in.Path), nil
 }
 
