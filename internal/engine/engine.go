@@ -52,6 +52,10 @@ type Turn struct {
 
 type Result struct {
 	SessionID string
+	// ContextTokens is how much of the context window the conversation now
+	// uses: the provider's count for the last request when it reports one,
+	// otherwise an estimate.
+	ContextTokens int
 }
 
 // Run executes the turn. New messages are saved only if the turn succeeds.
@@ -172,7 +176,32 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
 	for _, step := range result.Steps {
 		msgs = append(msgs, step.Messages...)
 	}
-	return Result{SessionID: id}, e.Store.Append(id, t.ModelRef, msgs)
+	if err := e.Store.Append(id, t.ModelRef, msgs); err != nil {
+		return Result{SessionID: id}, err
+	}
+	return Result{SessionID: id, ContextTokens: e.contextTokens(id, result)}, nil
+}
+
+func (e *Engine) contextTokens(id string, result *fantasy.AgentResult) int {
+	if n := len(result.Steps); n > 0 {
+		u := result.Steps[n-1].Usage
+		if used := u.InputTokens + u.CacheReadTokens + u.CacheCreationTokens + u.OutputTokens; used > 0 {
+			return int(used)
+		}
+	}
+	return e.EstimateSessionTokens(id)
+}
+
+// EstimateSessionTokens roughly sizes a stored session; 0 if it cannot be read.
+func (e *Engine) EstimateSessionTokens(id string) int {
+	if id == "" {
+		return 0
+	}
+	msgs, err := e.Store.Messages(id)
+	if err != nil {
+		return 0
+	}
+	return local.EstimateTokens(msgs)
 }
 
 // Instructions returns the AGENTS.md and CLAUDE.md files that apply now. They

@@ -12,7 +12,6 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/fantasy"
-	"charm.land/lipgloss/v2"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
@@ -26,8 +25,9 @@ type (
 	noticeMsg string
 	switchMsg struct{ from, to string }
 	doneMsg   struct {
-		sessionID string
-		err       error
+		sessionID     string
+		contextTokens int
+		err           error
 	}
 	modelsMsg struct {
 		models, problems []string
@@ -50,6 +50,12 @@ type Model struct {
 	cancel  context.CancelFunc
 	pending *approvalMsg
 	picker  *picker
+
+	md        mdCache
+	showTools bool
+	dirty     bool // streamed text is waiting to be drawn on the next tick
+	frame     int  // spinner position
+	ctxTokens int
 }
 
 // Run starts the TUI and blocks until it exits.
@@ -66,8 +72,9 @@ func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) error {
 func New(eng *engine.Engine, sessionID, modelRef string) *Model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
-	ta.Prompt = "> "
-	ta.SetHeight(3)
+	ta.Prompt = ""
+	ta.SetHeight(inputRows)
+	ta.SetStyles(promptStyles())
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
 	ta.Focus()
 
@@ -83,6 +90,7 @@ func New(eng *engine.Engine, sessionID, modelRef string) *Model {
 		if msgs, err := eng.Store.Messages(sessionID); err == nil {
 			m.blocks = fromMessages(msgs)
 		}
+		m.ctxTokens = eng.EstimateSessionTokens(sessionID)
 	}
 	return m
 }
@@ -97,12 +105,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+	case tickMsg:
+		if !m.busy() {
+			break
+		}
+		m.frame++
+		if m.dirty {
+			m.refresh()
+		}
+		return m, tick()
 	case textMsg:
 		m.blocks = appendAssistant(m.blocks, string(msg))
-		m.refresh()
+		m.dirty = true
 	case toolMsg:
 		m.blocks = append(m.blocks, block{kind: blockTool, text: toolLine(msg.name, msg.input)})
-		m.refresh()
+		m.dirty = true
 	case noticeMsg:
 		m.notice(string(msg))
 	case switchMsg:
@@ -118,6 +135,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pending = nil
 		if msg.sessionID != "" {
 			m.sessionID = msg.sessionID
+		}
+		if msg.contextTokens > 0 {
+			m.ctxTokens = msg.contextTokens
 		}
 		if msg.err != nil && msg.err != context.Canceled {
 			m.blocks = append(m.blocks, block{kind: blockError, text: msg.err.Error()})
@@ -155,12 +175,20 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
 		return m, cmd
+	case "ctrl+t":
+		m.toggleTools()
+		return m, nil
 	case "enter":
 		return m, m.submit()
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+func (m *Model) toggleTools() {
+	m.showTools = !m.showTools
+	m.refresh()
 }
 
 func (m *Model) handlePickerKey(msg tea.KeyPressMsg) {
@@ -227,15 +255,16 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	m.cancel = cancel
 	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: prompt}
 	send := m.send
-	return func() tea.Msg {
+	run := func() tea.Msg {
 		res, err := m.eng.Run(ctx, turn, engine.Events{
 			Notice:      func(t string) { send(noticeMsg(t)) },
 			Text:        func(d string) { send(textMsg(d)) },
 			ToolCall:    func(n, in string) { send(toolMsg{n, in}) },
 			ModelSwitch: func(f, t string) { send(switchMsg{f, t}) },
 		})
-		return doneMsg{sessionID: res.SessionID, err: err}
+		return doneMsg{sessionID: res.SessionID, contextTokens: res.ContextTokens, err: err}
 	}
+	return tea.Batch(run, tick())
 }
 
 func (m *Model) notice(text string) {
@@ -250,17 +279,19 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/quit", "/exit":
 		return tea.Quit
 	case "/new":
-		m.sessionID, m.blocks = "", nil
+		m.sessionID, m.blocks, m.ctxTokens = "", nil, 0
 		m.notice("new session")
 	case "/model":
 		return m.modelCommand(arg)
+	case "/tools":
+		m.toggleTools()
 	case "/sessions":
 		m.listSessions()
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /quit\n" +
-			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll")
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /quit\n" +
+			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details")
 	}
 	return nil
 }
@@ -368,69 +399,6 @@ func (m *Model) resume(id string) {
 	}
 	m.sessionID, m.modelRef = info.ID, info.Model
 	m.blocks = fromMessages(history)
+	m.ctxTokens = m.eng.EstimateSessionTokens(info.ID)
 	m.notice(fmt.Sprintf("resumed %s on %s", info.ID, info.Model))
-}
-
-func (m *Model) resize(w, h int) {
-	m.width, m.height, m.ready = w, h, true
-	m.input.SetWidth(w)
-	m.vp.SetWidth(w)
-	m.vp.SetHeight(max(h-m.input.Height()-3, 3))
-	m.refresh()
-}
-
-func (m *Model) refresh() {
-	if !m.ready {
-		return
-	}
-	atBottom := m.vp.AtBottom()
-	m.vp.SetContent(render(m.blocks, m.width))
-	if atBottom {
-		m.vp.GotoBottom()
-	}
-}
-
-var headerStyle = lipgloss.NewStyle().Bold(true)
-
-func (m *Model) View() tea.View {
-	if !m.ready {
-		return tea.NewView("starting…")
-	}
-	session := m.sessionID
-	if session == "" {
-		session = "new"
-	}
-	model := m.modelRef
-	if model == "" {
-		model = "no model (/model)"
-	}
-	header := headerStyle.Render("yolo") + "  " + model + "  [" + session + "]"
-	body := m.vp.View()
-	if m.picker != nil {
-		body = m.picker.view(m.width, m.vp.Height())
-	}
-	var v tea.View
-	v.AltScreen = true
-	v.SetContent(strings.Join([]string{header, body, m.statusLine(), m.input.View()}, "\n"))
-	return v
-}
-
-func (m *Model) statusLine() string {
-	switch {
-	case m.picker != nil:
-		return toolStyle.Render("choosing a model")
-	case m.pending != nil:
-		return noticeStyle.Render(fmt.Sprintf("allow %s? %s   [y]es [n]o [a]lways", m.pending.action, oneLine(m.pending.detail)))
-	case m.busy():
-		return toolStyle.Render("working… (esc to cancel)")
-	}
-	return toolStyle.Render("/help for commands")
-}
-
-func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 80 {
-		return string(r[:80]) + "…"
-	}
-	return s
 }

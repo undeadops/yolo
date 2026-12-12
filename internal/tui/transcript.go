@@ -23,32 +23,62 @@ type block struct {
 	text string
 }
 
-var (
-	userStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
-	toolStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	noticeStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	errorStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-)
+type renderOpts struct {
+	width     int
+	showTools bool // list every tool call instead of "+ N tools"
+	busy      bool // a turn is running; the last tool group is still growing
+	md        *mdCache
+}
+
+func splitLines(s string) []string { return strings.Split(s, "\n") }
+func joinLines(l []string) string  { return strings.Join(l, "\n") }
 
 // render lays the blocks out for a viewport of the given width.
-func render(blocks []block, width int) string {
-	wrap := lipgloss.NewStyle().Width(max(width, 10))
-	parts := make([]string, 0, len(blocks))
-	for _, b := range blocks {
+func render(blocks []block, o renderOpts) string {
+	wrap := lipgloss.NewStyle().Width(max(o.width, 10))
+	var parts []string
+	for i := 0; i < len(blocks); i++ {
+		b := blocks[i]
 		switch b.kind {
 		case blockUser:
-			parts = append(parts, wrap.Render(userStyle.Render("> "+b.text)))
+			parts = append(parts, bar(b.text, o.width, colAccent))
 		case blockAssistant:
-			parts = append(parts, wrap.Render(b.text))
+			parts = append(parts, o.md.render(b.text, o.width))
 		case blockTool:
-			parts = append(parts, wrap.Render(toolStyle.Render("• "+b.text)))
+			j := i
+			for j+1 < len(blocks) && blocks[j+1].kind == blockTool {
+				j++
+			}
+			parts = append(parts, toolGroup(blocks[i:j+1], o, j == len(blocks)-1, wrap))
+			i = j
 		case blockNotice:
-			parts = append(parts, wrap.Render(noticeStyle.Render(b.text)))
+			parts = append(parts, wrap.Render(warnStyle.Render("◈ "+b.text)))
 		case blockError:
-			parts = append(parts, wrap.Render(errorStyle.Render("error: "+b.text)))
+			parts = append(parts, bar("error: "+b.text, o.width, colAccent))
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// toolGroup summarizes consecutive tool calls the way opencode does:
+// "+ 3 tools", or "⋮ 3 tools" while the group is still running.
+func toolGroup(group []block, o renderOpts, last bool, wrap lipgloss.Style) string {
+	if o.showTools {
+		lines := make([]string, len(group))
+		for i, b := range group {
+			lines[i] = "• " + b.text
+		}
+		return wrap.Render(dimStyle.Render(strings.Join(lines, "\n")))
+	}
+	icon := "+"
+	if o.busy && last {
+		icon = "⋮"
+	}
+	noun := "tools"
+	if len(group) == 1 {
+		noun = "tool"
+	}
+	return dimStyle.Render(fmt.Sprintf("%s %d %s", icon, len(group), noun))
 }
 
 // appendAssistant adds streamed text to the open assistant block, or starts one.

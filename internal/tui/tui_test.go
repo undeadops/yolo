@@ -12,11 +12,36 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 )
+
+// plain strips colors so tests can look for text.
+func plain(s string) string { return ansi.Strip(s) }
+
+// runCmd runs a command (expanding batches) and returns what it produced,
+// leaving out spinner ticks.
+func runCmd(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	switch msg := cmd().(type) {
+	case tea.BatchMsg:
+		var out []tea.Msg
+		for _, c := range msg {
+			out = append(out, runCmd(c)...)
+		}
+		return out
+	case tickMsg:
+		return nil
+	default:
+		return []tea.Msg{msg}
+	}
+}
 
 func press(s string) tea.KeyPressMsg {
 	switch s {
@@ -66,8 +91,7 @@ func TestSubmitStreamsAndSaves(t *testing.T) {
 	if cmd == nil || !m.busy() {
 		t.Fatal("enter should start a turn")
 	}
-	done := cmd()
-	for _, msg := range append(got, done) {
+	for _, msg := range append(got, runCmd(cmd)...) {
 		m.Update(msg)
 	}
 
@@ -80,7 +104,7 @@ func TestSubmitStreamsAndSaves(t *testing.T) {
 	if infos, _ := store.List(5); len(infos) != 1 {
 		t.Fatalf("session not saved: %+v", infos)
 	}
-	if !strings.Contains(m.View().Content, "hi there") {
+	if !strings.Contains(plain(m.View().Content), "hi there") {
 		t.Fatal("view should show the answer")
 	}
 }
@@ -116,8 +140,8 @@ func TestApprovalRoundTrip(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}
-	if !strings.Contains(m.statusLine(), "allow bash?") {
-		t.Fatalf("status = %q", m.statusLine())
+	if !strings.Contains(plain(m.statusLine(80)), "allow bash?") {
+		t.Fatalf("status = %q", m.statusLine(80))
 	}
 	m.Update(press("a"))
 	if ok := <-result; !ok {
@@ -171,7 +195,7 @@ func TestResumeRendersHistory(t *testing.T) {
 	m.send = func(msg tea.Msg) { got = append(got, msg) }
 	m.input.SetValue("first question")
 	_, cmd := m.Update(press("enter"))
-	for _, msg := range append(got, cmd()) {
+	for _, msg := range append(got, runCmd(cmd)...) {
 		m.Update(msg)
 	}
 	id := m.sessionID
@@ -179,7 +203,7 @@ func TestResumeRendersHistory(t *testing.T) {
 	fresh := New(m.eng, "", "fake/m")
 	fresh.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	fresh.command("/resume " + id)
-	out := fresh.vp.View()
+	out := plain(fresh.vp.View())
 	if !strings.Contains(out, "first question") || !strings.Contains(out, "hi there") {
 		t.Fatalf("history not rendered: %q", out)
 	}
@@ -206,7 +230,7 @@ func TestSubmitWithoutModelKeepsInputAndExplains(t *testing.T) {
 	if m.input.Value() != "hello" {
 		t.Fatalf("input should be kept, got %q", m.input.Value())
 	}
-	if !strings.Contains(m.View().Content, "no model") {
+	if !strings.Contains(plain(m.View().Content), "no model") {
 		t.Fatal("header should say no model is selected")
 	}
 }
@@ -253,7 +277,7 @@ func TestPickerSelectsWithKeys(t *testing.T) {
 	if m.picker.loading || len(m.picker.visible()) != 2 {
 		t.Fatalf("picker = %+v", m.picker)
 	}
-	if view := m.View().Content; !strings.Contains(view, "Select a model") || !strings.Contains(view, "fake/b-model") {
+	if view := plain(m.View().Content); !strings.Contains(view, "Select a model") || !strings.Contains(view, "fake/b-model") {
 		t.Fatalf("view should show the picker:\n%s", view)
 	}
 	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
@@ -261,7 +285,7 @@ func TestPickerSelectsWithKeys(t *testing.T) {
 	if m.picker != nil || m.modelRef != "fake/a-model" {
 		t.Fatalf("picker=%v modelRef=%q", m.picker, m.modelRef)
 	}
-	if strings.Contains(m.View().Content, "Select a model") {
+	if strings.Contains(plain(m.View().Content), "Select a model") {
 		t.Fatal("picker should be closed")
 	}
 }
@@ -273,7 +297,7 @@ func TestPickerFiltersAndMarksCurrent(t *testing.T) {
 	if m.picker.cursor != 1 {
 		t.Fatalf("cursor should start on the current model, got %d", m.picker.cursor)
 	}
-	if !strings.Contains(m.picker.view(80, 10), "● fake/a-model") {
+	if !strings.Contains(plain(m.picker.view(80, 10)), "● fake/a-model") {
 		t.Fatal("current model should be marked")
 	}
 	typeText(m, "b-mo")
@@ -297,7 +321,7 @@ func TestPickerEscCancelsAndEmptyEnterIsIgnored(t *testing.T) {
 	if m.picker == nil || m.modelRef != "fake/m" {
 		t.Fatal("enter with no match must keep the picker open and the model unchanged")
 	}
-	if !strings.Contains(m.View().Content, "no models match") {
+	if !strings.Contains(plain(m.View().Content), "no models match") {
 		t.Fatal("should say nothing matches")
 	}
 	m.Update(press("esc"))
@@ -325,10 +349,147 @@ func TestPickerShowsProviderProblems(t *testing.T) {
 	m.eng.Config.Provider["broken"] = config.Provider{Type: config.TypeOpenAICompat,
 		Options: config.Options{BaseURL: "http://127.0.0.1:1"}}
 	openPicker(t, m, "")
-	if len(m.picker.problems) != 1 || !strings.Contains(m.View().Content, "broken:") {
+	if len(m.picker.problems) != 1 || !strings.Contains(plain(m.View().Content), "broken:") {
 		t.Fatalf("problems = %v", m.picker.problems)
 	}
 	if len(m.picker.visible()) != 2 {
 		t.Fatal("a broken provider must not hide the working ones")
+	}
+}
+
+func TestToolCallsCollapse(t *testing.T) {
+	blocks := []block{
+		{kind: blockUser, text: "go"},
+		{kind: blockTool, text: "read_file {}"},
+		{kind: blockTool, text: "grep {}"},
+		{kind: blockAssistant, text: "found it"},
+		{kind: blockTool, text: "bash {}"},
+	}
+	var md mdCache
+	collapsed := plain(render(blocks, renderOpts{width: 60, md: &md}))
+	if !strings.Contains(collapsed, "+ 2 tools") || !strings.Contains(collapsed, "+ 1 tool") || strings.Contains(collapsed, "read_file") {
+		t.Fatalf("collapsed view wrong:\n%s", collapsed)
+	}
+	running := plain(render(blocks, renderOpts{width: 60, busy: true, md: &md}))
+	if !strings.Contains(running, "+ 2 tools") || !strings.Contains(running, "⋮ 1 tool") {
+		t.Fatalf("only the last group should show as running:\n%s", running)
+	}
+	expanded := plain(render(blocks, renderOpts{width: 60, showTools: true, md: &md}))
+	if !strings.Contains(expanded, "read_file {}") || !strings.Contains(expanded, "bash {}") {
+		t.Fatalf("expanded view should list calls:\n%s", expanded)
+	}
+}
+
+func TestMarkdownIsRendered(t *testing.T) {
+	var md mdCache
+	out := md.render("Use **bold** and `code`.\n\n- one\n- two", 60)
+	if strings.Contains(plain(out), "**") || strings.Contains(plain(out), "`") {
+		t.Fatalf("markdown markers should be gone: %q", plain(out))
+	}
+	if !strings.Contains(out, "\x1b[") {
+		t.Fatal("expected styling")
+	}
+	if !strings.Contains(plain(out), "bold") || !strings.Contains(plain(out), "two") {
+		t.Fatalf("content lost: %q", plain(out))
+	}
+	if strings.HasPrefix(out, "\n") || strings.HasSuffix(out, "\n") {
+		t.Fatal("margins should be trimmed")
+	}
+	if again := md.render("Use **bold** and `code`.\n\n- one\n- two", 60); again != out {
+		t.Fatal("cached render should be identical")
+	}
+}
+
+func TestToggleToolsKey(t *testing.T) {
+	m, _ := newModel(t)
+	m.blocks = []block{{kind: blockTool, text: "read_file {}"}}
+	m.refresh()
+	if strings.Contains(plain(m.vp.View()), "read_file") {
+		t.Fatal("tools start collapsed")
+	}
+	m.Update(tea.KeyPressMsg(tea.Key{Code: 't', Mod: tea.ModCtrl}))
+	if !strings.Contains(plain(m.vp.View()), "read_file {}") {
+		t.Fatal("ctrl+t should show tool details")
+	}
+	m.command("/tools")
+	if strings.Contains(plain(m.vp.View()), "read_file") {
+		t.Fatal("/tools should toggle back")
+	}
+}
+
+func TestFormatTokens(t *testing.T) {
+	for n, want := range map[int]string{999: "999", 1000: "1.0K", 64265: "64.3K", 1_260_000: "1.3M"} {
+		if got := formatTokens(n); got != want {
+			t.Errorf("formatTokens(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestStatusLineShowsContextAndSpinner(t *testing.T) {
+	m, _ := newModel(t)
+	if strings.Contains(plain(m.statusLine(80)), "esc interrupt") {
+		t.Fatal("idle status must not show interrupt")
+	}
+	m.eng.Config.Provider["fake"] = config.Provider{
+		Type: config.TypeOpenAICompat, Options: m.eng.Config.Provider["fake"].Options,
+		Models: map[string]config.Model{"m": {ContextTokens: 200000}},
+	}
+	m.ctxTokens = 64265
+	if got := plain(m.statusLine(80)); !strings.Contains(got, "64.3K (32%)") {
+		t.Fatalf("status = %q", got)
+	}
+	m.cancel = func() {}
+	first := m.spinner()
+	m.Update(tickMsg{})
+	if m.spinner() == first {
+		t.Fatal("tick should move the spinner")
+	}
+	if got := plain(m.statusLine(80)); !strings.Contains(got, "esc interrupt") {
+		t.Fatalf("busy status = %q", got)
+	}
+	delete(m.eng.Config.Provider["fake"].Models, "m")
+	if got := plain(m.statusLine(80)); !strings.Contains(got, "64.3K") || strings.Contains(got, "%") {
+		t.Fatalf("without a known window only tokens show: %q", got)
+	}
+}
+
+func TestContextTokensUpdateOnDone(t *testing.T) {
+	m, _ := newModel(t)
+	var got []tea.Msg
+	m.send = func(msg tea.Msg) { got = append(got, msg) }
+	m.input.SetValue("hello")
+	_, cmd := m.Update(press("enter"))
+	for _, msg := range append(got, runCmd(cmd)...) {
+		m.Update(msg)
+	}
+	if m.ctxTokens <= 0 {
+		t.Fatalf("context should be measured after a turn, got %d", m.ctxTokens)
+	}
+	id := m.sessionID
+	m.command("/new")
+	if m.ctxTokens != 0 {
+		t.Fatal("/new resets the meter")
+	}
+	m.command("/resume " + id)
+	if m.ctxTokens <= 0 {
+		t.Fatal("resuming should estimate the session's size")
+	}
+}
+
+func TestTickIgnoredWhenIdleAndRendersDirtyText(t *testing.T) {
+	m, _ := newModel(t)
+	if _, cmd := m.Update(tickMsg{}); cmd != nil {
+		t.Fatal("idle model must stop ticking")
+	}
+	m.cancel = func() {}
+	m.Update(textMsg("streamed words"))
+	if strings.Contains(plain(m.vp.View()), "streamed words") {
+		t.Fatal("text should wait for the next tick")
+	}
+	if _, cmd := m.Update(tickMsg{}); cmd == nil {
+		t.Fatal("busy model keeps ticking")
+	}
+	if !strings.Contains(plain(m.vp.View()), "streamed words") {
+		t.Fatal("tick should draw pending text")
 	}
 }
