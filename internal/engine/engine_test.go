@@ -21,6 +21,7 @@ import (
 
 func newEngine(t *testing.T, url string, hints config.Model) *Engine {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir()) // keep the real ~/.claude and ~/.config out of tests
 	store, err := session.Open(filepath.Join(t.TempDir(), "yolo.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -277,5 +278,27 @@ func TestSystemPromptReachesModel(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("request missing %q", want)
 		}
+	}
+}
+
+func TestStandingInstructionsReachModel(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		chunk(w, "[DONE]")
+	}))
+	defer srv.Close()
+	eng := newEngine(t, srv.URL, config.Model{})
+	if err := os.WriteFile(filepath.Join(eng.Workspace.Root, "AGENTS.md"), []byte("always-say-ahoy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "hi"}, Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "always-say-ahoy") || !strings.Contains(body, "Standing instructions") {
+		t.Fatalf("AGENTS.md missing from the request: %s", body)
 	}
 }
