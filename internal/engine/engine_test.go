@@ -11,10 +11,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"context"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 )
@@ -300,5 +304,72 @@ func TestStandingInstructionsReachModel(t *testing.T) {
 	}
 	if !strings.Contains(body, "always-say-ahoy") || !strings.Contains(body, "Standing instructions") {
 		t.Fatalf("AGENTS.md missing from the request: %s", body)
+	}
+}
+
+type allowAll struct{ asked []string }
+
+func (a *allowAll) Approve(_ context.Context, action, _ string) (bool, error) {
+	a.asked = append(a.asked, action)
+	return true, nil
+}
+
+// TestMCPToolsReachTheModelAndRun checks the whole path: a configured MCP
+// server's tool is offered to the model, the model calls it, approval is
+// asked, and the result goes back in the next request.
+func TestMCPToolsReachTheModelAndRun(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.Header().Set("Content-Type", "text/event-stream")
+		if strings.Contains(string(b), "SHOUTED-PINEAPPLE") {
+			chunk(w, `{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`)
+		} else {
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"demo_shout","arguments":"{\"text\":\"pineapple\"}"}}]}}]}`)
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+		}
+		chunk(w, "[DONE]")
+	}))
+	defer srv.Close()
+
+	mcpServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "demo", Version: "0"}, nil)
+	type in struct {
+		Text string `json:"text"`
+	}
+	mcpsdk.AddTool(mcpServer, &mcpsdk.Tool{Name: "shout", Description: "shout"},
+		func(_ context.Context, _ *mcpsdk.CallToolRequest, a in) (*mcpsdk.CallToolResult, any, error) {
+			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "SHOUTED-" + strings.ToUpper(a.Text)}}}, nil, nil
+		})
+	mgr := mcp.NewManager(map[string]config.MCPServer{"demo": {Type: config.MCPRemote, URL: "http://unused.example/mcp"}}, nil, mcp.Options{
+		Transport: func(string, config.MCPServer) (mcpsdk.Transport, error) {
+			client, server := mcpsdk.NewInMemoryTransports()
+			_, err := mcpServer.Connect(context.Background(), server, nil)
+			return client, err
+		},
+	})
+	defer mgr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	mgr.Start(ctx)
+	mgr.Wait(ctx)
+
+	eng := newEngine(t, srv.URL, config.Model{})
+	appr := &allowAll{}
+	eng.Workspace.Approver = appr
+	eng.MCP = mgr
+
+	var tools []string
+	if _, err := eng.Run(ctx, Turn{ModelRef: "fake/m", Prompt: "shout"}, Events{ToolCall: func(n, _ string) { tools = append(tools, n) }}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bodies[0], `"name":"demo_shout"`) {
+		t.Fatalf("MCP tool was not offered to the model: %s", bodies[0])
+	}
+	if len(tools) != 1 || tools[0] != "demo_shout" || len(appr.asked) != 1 || appr.asked[0] != "mcp:demo_shout" {
+		t.Fatalf("tools=%v asked=%v", tools, appr.asked)
+	}
+	if len(bodies) != 2 || !strings.Contains(bodies[1], "SHOUTED-PINEAPPLE") {
+		t.Fatalf("tool result did not reach the model: %v", bodies)
 	}
 }

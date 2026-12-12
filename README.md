@@ -65,7 +65,7 @@ model has `contextTokens` set in the config).
 
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
-`/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`, `/quit`.
+`/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`, `/tools`, `/mcp`, `/quit`.
 
 ## Small local models
 
@@ -111,3 +111,52 @@ In a directory, `AGENTS.md` is used if present, otherwise `CLAUDE.md`. The same
 file reached by symlink, or identical content, is loaded once. Each file is
 capped at 32 KB. Loading is silent. `@file` imports
 inside these files are not followed yet.
+
+## MCP servers
+
+yolo can use tools from MCP servers. Add them from the command line (the
+syntax follows `claude mcp add`) or in the config:
+
+```
+yolo mcp add cairn https://cairn.example/mcp -H "Authorization: Bearer ${CAIRN_TOKEN}"
+yolo mcp add files -e ROOT=/srv -- npx -y @modelcontextprotocol/server-filesystem /srv
+yolo mcp list                  # connect to each and show state, tool count, errors
+yolo mcp remove cairn
+```
+
+```json
+"mcp": {
+  "cairn": { "type": "remote", "url": "https://cairn.example/mcp",
+             "headers": { "Authorization": "Bearer ${CAIRN_TOKEN}" } },
+  "files": { "type": "local", "command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/srv"],
+             "environment": { "ROOT": "/srv" } }
+}
+```
+
+The shape matches opencode's `mcp` block. `type` is inferred from `command` or
+`url`. Other keys: `enabled`, `timeout` (ms per request), `cwd`, `transport`
+(`http` or `sse`; default tries http, then sse), `trust`, and `oauth`.
+`${VAR}` in headers, environment and commands reads the environment, and a
+whole value of `env:NAME` does too, so secrets stay out of the file.
+`yolo mcp add` writes `~/.config/yolo/yolo.json` (`--project` for `./yolo.json`,
+`--config PATH` for another file); it keeps your other settings, sorts the
+top-level keys, and sets the file to mode 0600.
+
+- **Tools** appear to the model as `server_tool`. Servers connect in the
+  background; one that fails or needs a login never blocks the rest. In the
+  UI, `/mcp` shows each server's state.
+- **Approval:** every MCP tool call asks first (`y`, `n`, or `a` for always
+  this session). `--trust` / `"trust": true` skips the prompt for a server you
+  trust. Results are capped like other tool output.
+- **OAuth:** a remote server that answers 401 starts an OAuth login (discovery,
+  dynamic client registration, PKCE). Run `yolo mcp auth NAME`: it prints a URL,
+  opens your browser, and catches the redirect on `127.0.0.1`. Tokens are saved
+  (0600) in `~/.local/share/yolo/mcp-auth.json` and refreshed automatically;
+  later runs never open a browser, and a server whose login lapsed shows
+  `needs login` until you run `yolo mcp auth NAME` again. `yolo mcp logout NAME`
+  forgets the login. For a pre-registered client use `--client-id`,
+  `--client-secret` and `--scope` (or `oauth.clientId`, `clientSecret`,
+  `scope` in the config); `--no-oauth` / `"oauth": false` turns it off.
+  A static `Authorization` header works without any of this.
+- **Not supported yet:** MCP resources and prompts (tools only), and
+  reloading a server's tool list while yolo runs.

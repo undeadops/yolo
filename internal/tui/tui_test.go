@@ -16,6 +16,7 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 )
@@ -124,21 +125,19 @@ func TestEmptyAndBusySubmitIgnored(t *testing.T) {
 func TestApprovalRoundTrip(t *testing.T) {
 	m, _ := newModel(t)
 	a := NewApprover()
-	a.Bind(func(msg tea.Msg) { m.Update(msg) })
+	msgs := make(chan tea.Msg, 1)
+	a.Bind(func(msg tea.Msg) { msgs <- msg }) // like Program.Send: the UI loop handles it
 
 	result := make(chan bool, 1)
 	go func() {
 		ok, _ := a.Approve(context.Background(), "bash", "ls")
 		result <- ok
 	}()
-	deadline := time.After(2 * time.Second)
-	for m.pending == nil {
-		select {
-		case <-deadline:
-			t.Fatal("approval prompt never appeared")
-		default:
-			time.Sleep(time.Millisecond)
-		}
+	select {
+	case msg := <-msgs:
+		m.Update(msg)
+	case <-time.After(2 * time.Second):
+		t.Fatal("approval prompt never appeared")
 	}
 	if !strings.Contains(plain(m.statusLine(80)), "allow bash?") {
 		t.Fatalf("status = %q", m.statusLine(80))
@@ -156,7 +155,8 @@ func TestApprovalRoundTrip(t *testing.T) {
 func TestApprovalDenyAndCancel(t *testing.T) {
 	m, _ := newModel(t)
 	a := NewApprover()
-	a.Bind(func(msg tea.Msg) { m.Update(msg) })
+	msgs := make(chan tea.Msg, 1)
+	a.Bind(func(msg tea.Msg) { msgs <- msg })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
@@ -164,8 +164,14 @@ func TestApprovalDenyAndCancel(t *testing.T) {
 		_, err := a.Approve(ctx, "bash", "rm -rf x")
 		result <- err
 	}()
-	for m.pending == nil {
-		time.Sleep(time.Millisecond)
+	select {
+	case msg := <-msgs:
+		m.Update(msg)
+	case <-time.After(2 * time.Second):
+		t.Fatal("approval prompt never appeared")
+	}
+	if m.pending == nil {
+		t.Fatal("prompt should be showing")
 	}
 	cancel()
 	if err := <-result; err == nil {
@@ -504,5 +510,30 @@ func TestAccentIsGreenAndErrorsStayRed(t *testing.T) {
 	}
 	if !strings.Contains(failure, "38;2;224;108;117") {
 		t.Fatalf("error bar should stay red: %q", failure)
+	}
+}
+
+func TestMCPCommand(t *testing.T) {
+	m, _ := newModel(t)
+	m.command("/mcp")
+	if last := m.blocks[len(m.blocks)-1]; last.kind != blockNotice || !strings.Contains(last.text, "no MCP servers") {
+		t.Fatalf("expected a hint when none are configured, got %+v", last)
+	}
+
+	mgr := mcp.NewManager(map[string]config.MCPServer{
+		"down": {Type: config.MCPRemote, URL: "http://127.0.0.1:1/mcp", Transport: "http", OAuth: &config.MCPOAuth{Disabled: true}},
+		"off":  {Type: config.MCPRemote, URL: "http://127.0.0.1:1/mcp", Enabled: new(bool)},
+	}, nil, mcp.Options{})
+	defer mgr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	mgr.Start(ctx)
+	mgr.Wait(ctx)
+	m.eng.MCP = mgr
+
+	m.command("/mcp")
+	got := m.blocks[len(m.blocks)-1].text
+	if !strings.Contains(got, "down: failed") || !strings.Contains(got, "off: disabled") {
+		t.Fatalf("status lines missing: %q", got)
 	}
 }

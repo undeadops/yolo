@@ -16,9 +16,10 @@ const (
 )
 
 type Config struct {
-	Provider  map[string]Provider `json:"provider"`
-	Model     string              `json:"model"`
-	Workspace Workspace           `json:"workspace"`
+	Provider  map[string]Provider  `json:"provider"`
+	Model     string               `json:"model"`
+	Workspace Workspace            `json:"workspace"`
+	MCP       map[string]MCPServer `json:"mcp"`
 }
 
 // Workspace lists extra directories the file tools may touch besides the
@@ -67,7 +68,7 @@ func DefaultPath() (string, error) {
 // Load reads the user config, then overlays ./yolo.json if present.
 // Providers in the project file replace same-named user providers.
 func Load(userPath string) (*Config, error) {
-	cfg := &Config{Provider: map[string]Provider{}}
+	cfg := &Config{Provider: map[string]Provider{}, MCP: map[string]MCPServer{}}
 	if err := mergeFile(cfg, userPath, true); err != nil {
 		return nil, err
 	}
@@ -96,10 +97,20 @@ func mergeFile(cfg *Config, path string, required bool) error {
 		cfg.Model = next.Model
 	}
 	cfg.Workspace.Roots = append(cfg.Workspace.Roots, next.Workspace.Roots...)
+	for name, srv := range next.MCP {
+		cfg.MCP[name] = srv
+	}
 	return nil
 }
 
 func (c *Config) validate() error {
+	for name, srv := range c.MCP {
+		normalized, err := srv.normalize(name)
+		if err != nil {
+			return err
+		}
+		c.MCP[name] = normalized
+	}
 	for id, p := range c.Provider {
 		switch p.Type {
 		case TypeAnthropic:

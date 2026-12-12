@@ -109,7 +109,8 @@ func (w *Workspace) approve(ctx context.Context, action, detail string) (bool, e
 	return w.Approver.Approve(ctx, action, detail)
 }
 
-func (w *Workspace) truncate(s string) string {
+// Truncate caps s at the per-result limit.
+func (w *Workspace) Truncate(s string) string {
 	limit := w.MaxOutput
 	if limit <= 0 {
 		limit = DefaultMaxOutput

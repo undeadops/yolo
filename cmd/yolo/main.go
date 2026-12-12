@@ -11,6 +11,7 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/permission"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
@@ -40,6 +41,10 @@ func main() {
 			fmt.Println("yolo", update.Version)
 			return
 		}
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "mcp" {
+		exitOn(runMCP(os.Args[2:], os.Stdout, os.Stderr))
+		return
 	}
 	update.CheckForUpdate(func(f string, a ...any) { fmt.Fprintf(os.Stderr, "⚠ "+f+"\n", a...) })
 
@@ -128,19 +133,24 @@ func execute(o options) error {
 		return err
 	}
 	ws := &tools.Workspace{Root: root, ExtraRoots: extra}
+	mgr := startMCP(context.Background(), cfg)
+	if mgr != nil {
+		defer mgr.Close()
+	}
 	if interactive {
 		appr := tui.NewApprover()
 		ws.Approver = appr
 		if o.yes {
 			ws.Approver = permission.AllowAll{}
 		}
-		return runTUI(cfg, ws, store, o, appr)
+		return runTUI(cfg, ws, store, mgr, o, appr)
 	}
 	ws.Approver = permission.NewPrompter(os.Stdin, os.Stderr)
 	if o.yes {
 		ws.Approver = permission.AllowAll{}
 	}
-	return run(os.Stdout, os.Stderr, cfg, ws, store, o)
+	reportMCP(mgr, os.Stderr)
+	return run(os.Stdout, os.Stderr, cfg, ws, store, mgr, o)
 }
 
 func isTerminal(f *os.File) bool {
@@ -148,13 +158,13 @@ func isTerminal(f *os.File) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, o options, appr *tui.Approver) error {
+func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, o options, appr *tui.Approver) error {
 	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
 	if err != nil {
 		return err
 	}
 	modelRef := firstNonEmpty(o.modelRef, prev.Model, cfg.Model)
-	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store}
+	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr}
 	return tui.Run(eng, appr, prev.ID, modelRef)
 }
 
@@ -198,12 +208,12 @@ func printSessions(w io.Writer, store *session.Store) error {
 }
 
 // run answers one prompt, streaming to out and reporting tool calls on status.
-func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *session.Store, o options) error {
+func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, o options) error {
 	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
 	if err != nil {
 		return err
 	}
-	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store}
+	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr}
 	turn := engine.Turn{
 		SessionID: prev.ID,
 		ModelRef:  firstNonEmpty(o.modelRef, prev.Model, cfg.Model),

@@ -30,7 +30,7 @@ func (w *Workspace) readFile(_ context.Context, in readInput, _ fantasy.ToolCall
 	if in.Offset > 0 || in.Limit > 0 {
 		text = sliceLines(text, in.Offset, in.Limit)
 	}
-	return fantasy.NewTextResponse(w.truncate(text)), nil
+	return fantasy.NewTextResponse(w.Truncate(text)), nil
 }
 
 func sliceLines(text string, offset, limit int) string {
@@ -150,5 +150,5 @@ func (w *Workspace) listDir(_ context.Context, in listInput, _ fantasy.ToolCall)
 	if len(names) == 0 {
 		return fantasy.NewTextResponse("empty directory"), nil
 	}
-	return fantasy.NewTextResponse(w.truncate(strings.Join(names, "\n"))), nil
+	return fantasy.NewTextResponse(w.Truncate(strings.Join(names, "\n"))), nil
 }

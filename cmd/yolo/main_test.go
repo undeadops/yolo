@@ -65,7 +65,7 @@ func TestStreamingToolLoop(t *testing.T) {
 
 	var out, status bytes.Buffer
 	o := options{modelRef: "fake/m", prompt: "read the file"}
-	if err := run(&out, &status, cfg, ws, store, o); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, o); err != nil {
 		t.Fatal(err)
 	}
 	if !sawResult {
@@ -97,11 +97,11 @@ func TestContinueSendsHistoryAndSwitchesModel(t *testing.T) {
 	cfg, ws, store := newEnv(t, srv.URL)
 	var out, status bytes.Buffer
 
-	if err := run(&out, &status, cfg, ws, store, options{modelRef: "fake/first", prompt: "remember-the-walrus"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, options{modelRef: "fake/first", prompt: "remember-the-walrus"}); err != nil {
 		t.Fatal(err)
 	}
 	status.Reset()
-	if err := run(&out, &status, cfg, ws, store, options{resume: true, modelRef: "fake/second", prompt: "what now"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, options{resume: true, modelRef: "fake/second", prompt: "what now"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(bodies) != 2 || !strings.Contains(bodies[1], "remember-the-walrus") || !strings.Contains(bodies[1], `"model":"second"`) {
@@ -125,10 +125,10 @@ func TestResumeWithoutFlagUsesSessionModelAndFreshWhenNone(t *testing.T) {
 	var out, status bytes.Buffer
 
 	// -c with nothing to resume starts a new session on the config default.
-	if err := run(&out, &status, cfg, ws, store, options{resume: true, prompt: "one"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, options{resume: true, prompt: "one"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(&out, &status, cfg, ws, store, options{modelRef: "fake/other", prompt: "two"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, options{modelRef: "fake/other", prompt: "two"}); err != nil {
 		t.Fatal(err)
 	}
 	// A new run without -c is a new session and must not see earlier history.

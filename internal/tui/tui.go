@@ -186,6 +186,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) showMCP() {
+	if m.eng.MCP == nil {
+		m.notice("no MCP servers configured. Add one outside yolo with: yolo mcp add NAME URL")
+		return
+	}
+	var lines []string
+	for _, st := range m.eng.MCP.Status() {
+		lines = append(lines, st.Summary())
+	}
+	m.notice("MCP servers\n" + strings.Join(lines, "\n"))
+}
+
 func (m *Model) toggleTools() {
 	m.showTools = !m.showTools
 	m.refresh()
@@ -285,12 +297,14 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.modelCommand(arg)
 	case "/tools":
 		m.toggleTools()
+	case "/mcp":
+		m.showMCP()
 	case "/sessions":
 		m.listSessions()
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /mcp  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details")
 	}
 	return nil
