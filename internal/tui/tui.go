@@ -4,6 +4,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -183,10 +184,15 @@ func (m *Model) submit() tea.Cmd {
 	if text == "" || m.busy() {
 		return nil
 	}
-	m.input.Reset()
 	if strings.HasPrefix(text, "/") {
+		m.input.Reset()
 		return m.command(text)
 	}
+	if m.modelRef == "" {
+		m.notice("no model selected: type /model to list them, then /model provider/model (or set \"model\" in the config). Your message is still in the box.")
+		return nil
+	}
+	m.input.Reset()
 	m.blocks = append(m.blocks, block{kind: blockUser, text: text})
 	m.refresh()
 	return m.startTurn(text)
@@ -237,7 +243,10 @@ func (m *Model) command(line string) tea.Cmd {
 
 func (m *Model) modelCommand(arg string) tea.Cmd {
 	if arg == "" {
-		return listModels(m.eng.Config)
+		return listModels(m.eng.Config, "")
+	}
+	if _, isProvider := m.eng.Config.Provider[arg]; isProvider {
+		return listModels(m.eng.Config, arg)
 	}
 	providerID, _, err := config.ParseModelRef(arg)
 	if err == nil {
@@ -256,31 +265,50 @@ func (m *Model) modelCommand(arg string) tea.Cmd {
 	return nil
 }
 
-// listModels asks each provider what it offers; Anthropic entries come from config.
-func listModels(cfg *config.Config) tea.Cmd {
+// listModels asks each provider what it offers (or just only, when set).
+// Anthropic entries come from config.
+func listModels(cfg *config.Config, only string) tea.Cmd {
 	return func() tea.Msg {
-		var lines []string
-		for id, p := range cfg.Provider {
-			if p.Type != config.TypeOpenAICompat {
-				for name := range p.Models {
-					lines = append(lines, id+"/"+name)
-				}
-				if len(p.Models) == 0 {
-					lines = append(lines, id+"/<model id>")
-				}
-				continue
+		return modelsMsg{lines: modelLines(context.Background(), cfg, only)}
+	}
+}
+
+func modelLines(ctx context.Context, cfg *config.Config, only string) []string {
+	ids := make([]string, 0, len(cfg.Provider))
+	for id := range cfg.Provider {
+		if only == "" || id == only {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+
+	var lines []string
+	for _, id := range ids {
+		p := cfg.Provider[id]
+		if p.Type != config.TypeOpenAICompat {
+			names := make([]string, 0, len(p.Models))
+			for name := range p.Models {
+				names = append(names, name)
 			}
-			ids, err := provider.DiscoverModels(context.Background(), p)
-			if err != nil {
-				lines = append(lines, fmt.Sprintf("%s: %v", id, err))
-				continue
+			sort.Strings(names)
+			if len(names) == 0 {
+				lines = append(lines, id+"/<model id>")
 			}
-			for _, name := range ids {
+			for _, name := range names {
 				lines = append(lines, id+"/"+name)
 			}
+			continue
 		}
-		return modelsMsg{lines: lines}
+		found, err := provider.DiscoverModels(ctx, p)
+		if err != nil {
+			lines = append(lines, fmt.Sprintf("%s: %v", id, err))
+			continue
+		}
+		for _, name := range found {
+			lines = append(lines, id+"/"+name)
+		}
 	}
+	return lines
 }
 
 func (m *Model) listSessions() {
@@ -349,7 +377,11 @@ func (m *Model) View() tea.View {
 	if session == "" {
 		session = "new"
 	}
-	header := headerStyle.Render("yolo") + "  " + m.modelRef + "  [" + session + "]"
+	model := m.modelRef
+	if model == "" {
+		model = "no model (/model)"
+	}
+	header := headerStyle.Render("yolo") + "  " + model + "  [" + session + "]"
 	var v tea.View
 	v.AltScreen = true
 	v.SetContent(strings.Join([]string{header, m.vp.View(), m.statusLine(), m.input.View()}, "\n"))

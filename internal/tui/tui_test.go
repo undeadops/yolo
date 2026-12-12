@@ -32,6 +32,10 @@ func press(s string) tea.KeyPressMsg {
 func newModel(t *testing.T) (*Model, *session.Store) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			fmt.Fprint(w, `{"data":[{"id":"b-model"},{"id":"a-model"}]}`)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, `data: {"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hi there"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 	}))
@@ -184,5 +188,52 @@ func TestResumeRendersHistory(t *testing.T) {
 	fresh.command("/new")
 	if fresh.sessionID != "" || len(fresh.blocks) != 1 {
 		t.Fatalf("/new should reset: %q %+v", fresh.sessionID, fresh.blocks)
+	}
+}
+
+func TestSubmitWithoutModelKeepsInputAndExplains(t *testing.T) {
+	m, _ := newModel(t)
+	m.modelRef = ""
+	m.input.SetValue("hello")
+	if _, cmd := m.Update(press("enter")); cmd != nil || m.busy() {
+		t.Fatal("must not start a turn without a model")
+	}
+	last := m.blocks[len(m.blocks)-1]
+	if last.kind != blockNotice || !strings.Contains(last.text, "/model") {
+		t.Fatalf("expected guidance, got %+v", last)
+	}
+	if m.input.Value() != "hello" {
+		t.Fatalf("input should be kept, got %q", m.input.Value())
+	}
+	if !strings.Contains(m.View().Content, "no model") {
+		t.Fatal("header should say no model is selected")
+	}
+}
+
+func TestModelLinesSortedAndFilterable(t *testing.T) {
+	m, _ := newModel(t)
+	cfg := m.eng.Config
+	cfg.Provider["claude"] = config.Provider{Type: config.TypeAnthropic,
+		Models: map[string]config.Model{"zeta": {}, "alpha": {}}}
+
+	all := strings.Join(modelLines(context.Background(), cfg, ""), ",")
+	if all != "claude/alpha,claude/zeta,fake/b-model,fake/a-model" {
+		t.Fatalf("all = %s", all)
+	}
+	only := strings.Join(modelLines(context.Background(), cfg, "claude"), ",")
+	if only != "claude/alpha,claude/zeta" {
+		t.Fatalf("only = %s", only)
+	}
+}
+
+func TestModelCommandWithBareProviderListsItsModels(t *testing.T) {
+	m, _ := newModel(t)
+	cmd := m.command("/model fake")
+	if cmd == nil {
+		t.Fatal("a bare provider name should list that provider's models")
+	}
+	msg := cmd().(modelsMsg)
+	if len(msg.lines) != 2 || msg.lines[0] != "fake/b-model" {
+		t.Fatalf("lines = %v", msg.lines)
 	}
 }
