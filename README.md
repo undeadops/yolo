@@ -71,3 +71,16 @@ provider offers), `/sessions`, `/resume <id>`, `/new`, `/quit`.
 
   `contextTokens` drops the oldest turns from what is sent (stored history is
   untouched) and tells you when it did. `toolOutputBytes` caps each tool result.
+
+## Releases and updating
+
+Pushing a `v*` tag runs GoReleaser (`.github/workflows/release.yml`) and
+publishes `yolo_<version>_<os>_<arch>.tar.gz` for linux and darwin, amd64 and
+arm64, with `checksums.txt`. `yolo update` (alias `upgrade`) downloads the
+latest release for your platform through the authenticated `gh` CLI, so it
+works with a private repo, and swaps the binary in place. Release builds check
+for a newer version at most once a day and print a one-line notice. `yolo
+version` prints the version. Source builds report `dev` and stay quiet; use
+`make install-src` for those.
+
+To cut a release: `git tag v0.1.0 && git push origin v0.1.0`.

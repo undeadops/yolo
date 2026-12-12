@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
@@ -14,6 +16,7 @@ import (
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
 	"github.com/undeadops/yolo/internal/tui"
+	"github.com/undeadops/yolo/internal/update"
 )
 
 type options struct {
@@ -28,6 +31,18 @@ type options struct {
 }
 
 func main() {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "update", "upgrade":
+			exitOn(cmdUpdate(context.Background()))
+			return
+		case "version", "--version", "-v":
+			fmt.Println("yolo", update.Version)
+			return
+		}
+	}
+	update.CheckForUpdate(func(f string, a ...any) { fmt.Fprintf(os.Stderr, "⚠ "+f+"\n", a...) })
+
 	var o options
 	flag.StringVar(&o.configPath, "config", "", "config file (default ~/.config/yolo/yolo.json)")
 	flag.StringVar(&o.modelRef, "model", "", "provider/model (default: session's last model, then config's model)")
@@ -40,10 +55,35 @@ func main() {
 	flag.Parse()
 	o.prompt = flag.Arg(0)
 
-	if err := execute(o); err != nil {
+	exitOn(execute(o))
+}
+
+func exitOn(err error) {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "yolo:", err)
 		os.Exit(1)
 	}
+}
+
+// cmdUpdate installs the latest release over the running binary.
+func cmdUpdate(parent context.Context) error {
+	if !update.IsRelease() {
+		return fmt.Errorf("this is a source build; run 'make install-src', or install a release first")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	defer cancel()
+	dir := filepath.Dir(exe)
+	fmt.Printf("updating yolo in %s ...\n", dir)
+	logf := func(f string, a ...any) { fmt.Printf(f+"\n", a...) }
+	if err := update.SelfUpdate(ctx, dir, logf); err != nil {
+		return err
+	}
+	fmt.Println("done")
+	return nil
 }
 
 func execute(o options) error {
