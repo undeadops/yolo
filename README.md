@@ -53,8 +53,9 @@ last model. A run that fails mid-way saves nothing.
 from a cancelled turn is saved), `pgup`/`pgdn` scroll, `ctrl+c` quits. Write
 and shell approvals appear in the status line: `y`, `n`, or `a` for always.
 
-Slash commands: `/model [provider/model]` (no argument lists what each
-provider offers), `/sessions`, `/resume <id>`, `/new`, `/quit`.
+Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
+current model is marked; `/model omlx` limits it to one provider;
+`/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`, `/quit`.
 
 ## Small local models
 
