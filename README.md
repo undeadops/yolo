@@ -19,6 +19,7 @@ Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 yolo "summarize go.mod"
 yolo -model claude/claude-sonnet-5-5 "summarize go.mod"
 yolo -model omlx/x -models        # list models the omlx server offers
+yolo -yes "run the tests and fix failures"   # skip approval prompts
 ```
 
 ## Tools
