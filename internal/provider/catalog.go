@@ -17,17 +17,23 @@ const (
 // window and vision support need no configuration. It only asks
 // OpenAI-compatible providers.
 type Catalog struct {
-	// OnUpdate, if set, runs after new information arrives so a UI can redraw.
-	OnUpdate func()
-
-	mu      sync.Mutex
-	models  map[string]map[string]ModelInfo // provider id -> model id -> info
-	tried   map[string]time.Time
-	loading map[string]bool
+	mu       sync.Mutex
+	onUpdate func()
+	models   map[string]map[string]ModelInfo // provider id -> model id -> info
+	tried    map[string]time.Time
+	loading  map[string]bool
 }
 
 func NewCatalog() *Catalog {
 	return &Catalog{models: map[string]map[string]ModelInfo{}, tried: map[string]time.Time{}, loading: map[string]bool{}}
+}
+
+// SetOnUpdate sets a function to run after new information arrives, so a UI
+// can redraw. It is safe to call while lookups are running.
+func (c *Catalog) SetOnUpdate(fn func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onUpdate = fn
 }
 
 // Info returns what is known about a model; ok is false until the provider
@@ -93,7 +99,7 @@ func (c *Catalog) finish(providerID string, infos []ModelInfo, err error) {
 		}
 		c.models[providerID] = byID
 	}
-	notify := c.OnUpdate
+	notify := c.onUpdate
 	c.mu.Unlock()
 	if err == nil && notify != nil {
 		notify()

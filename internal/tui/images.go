@@ -144,9 +144,28 @@ func imagePath(line string) (string, bool) {
 	return line, true
 }
 
-// visionRefusal returns a message when the current model cannot see images.
+// visionState is whether the selected model accepts images. known is false
+// when the server did not say, in which case an image is tried anyway.
+type visionState struct{ supported, known bool }
+
+// selectModel switches the model and checks what it can do, once. The answer
+// is remembered until another model is selected.
+func (m *Model) selectModel(ref string) {
+	m.modelRef = ref
+	m.resolveVision()
+}
+
+// resolveVision asks the engine about the selected model. The engine answers
+// from what the server reported; when it has not answered yet, the state stays
+// unknown and is resolved again when the server's answer arrives.
+func (m *Model) resolveVision() {
+	supported, known := m.eng.Vision(m.modelRef)
+	m.vision = visionState{supported: supported, known: known}
+}
+
+// visionRefusal returns a message when the selected model cannot see images.
 func (m *Model) visionRefusal() string {
-	if supported, known := m.eng.Vision(m.modelRef); known && !supported {
+	if m.vision.known && !m.vision.supported {
 		return fmt.Sprintf("%s cannot see images. Switch to a vision model with /model (oMLX marks them as vlm).", m.modelRef)
 	}
 	return ""

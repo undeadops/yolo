@@ -82,7 +82,7 @@ func (e *Engine) Vision(modelRef string) (supported, known bool) {
 // ContextWindow returns the model's context window in tokens, or 0 when it is
 // not known yet. A window set in the config wins; otherwise it is what the
 // server reports. It never blocks: an unknown window starts a background
-// lookup, and the catalog's OnUpdate fires when the answer arrives.
+// lookup, and the catalog's update callback fires when the answer arrives.
 func (e *Engine) ContextWindow(modelRef string) int {
 	providerID, modelID, err := config.ParseModelRef(modelRef)
 	if err != nil {

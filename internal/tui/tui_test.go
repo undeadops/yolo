@@ -832,7 +832,7 @@ func TestStatusBarUsesServerReportedWindow(t *testing.T) {
 	m.eng.Config.Provider["fake"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
 	m.eng.Models = provider.NewCatalog()
 	redraw := make(chan struct{}, 2)
-	m.eng.Models.OnUpdate = func() { redraw <- struct{}{} }
+	m.eng.Models.SetOnUpdate(func() { redraw <- struct{}{} })
 	m.ctxTokens = 64265
 
 	if got := plain(m.statusLine(80)); strings.Contains(got, "%") {

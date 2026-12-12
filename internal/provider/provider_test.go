@@ -88,7 +88,7 @@ func TestCatalogFetchesOnceAndNotifies(t *testing.T) {
 	p := modelsServer(t, `{"data":[{"id":"m","max_model_len":4096,"model_type":"vlm"}]}`, &hits)
 	c := NewCatalog()
 	var updates atomic.Int32
-	c.OnUpdate = func() { updates.Add(1) }
+	c.SetOnUpdate(func() { updates.Add(1) })
 
 	if _, ok := c.Info("p", "m"); ok {
 		t.Fatal("nothing is known before the first refresh")
@@ -117,7 +117,7 @@ func TestCatalogFailureIsQuietAndNotRetriedAtOnce(t *testing.T) {
 	p := config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
 	c := NewCatalog()
 	var updates atomic.Int32
-	c.OnUpdate = func() { updates.Add(1) }
+	c.SetOnUpdate(func() { updates.Add(1) })
 	c.Refresh(context.Background(), "p", p)
 	c.Refresh(context.Background(), "p", p)
 	if hits.Load() != 1 || updates.Load() != 0 {
@@ -130,5 +130,18 @@ func TestCatalogIgnoresAnthropicProviders(t *testing.T) {
 	c.Refresh(context.Background(), "claude", config.Provider{Type: config.TypeAnthropic})
 	if _, ok := c.Info("claude", "x"); ok {
 		t.Fatal("anthropic has no /models listing to read")
+	}
+}
+
+func TestSetOnUpdateIsSafeWhileLookupsRun(t *testing.T) {
+	p := modelsServer(t, `{"data":[{"id":"m"}]}`, nil)
+	c := NewCatalog()
+	var updates atomic.Int32
+	done := make(chan struct{})
+	go func() { c.Refresh(context.Background(), "p", p); close(done) }()
+	c.SetOnUpdate(func() { updates.Add(1) }) // set while the lookup is in flight
+	<-done
+	if _, ok := c.Info("p", "m"); !ok {
+		t.Fatal("the lookup should have finished")
 	}
 }

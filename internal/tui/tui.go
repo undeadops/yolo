@@ -60,6 +60,7 @@ type Model struct {
 
 	pastes    pastes
 	images    attachments
+	vision    visionState // what the selected model can do, resolved when it was selected
 	md        mdCache
 	showTools bool
 	dirty     bool // streamed text is waiting to be drawn on the next tick
@@ -69,12 +70,12 @@ type Model struct {
 
 // Run starts the TUI and blocks until it exits.
 func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) error {
+	eng.Models = provider.NewCatalog() // before New, which starts the lookup for the first model
 	m := New(eng, sessionID, modelRef)
 	p := tea.NewProgram(m)
 	a.Bind(p.Send)
 	m.send = p.Send
-	eng.Models = provider.NewCatalog()
-	eng.Models.OnUpdate = func() { p.Send(infoMsg{}) } // redraw when a window arrives
+	eng.Models.SetOnUpdate(func() { p.Send(infoMsg{}) }) // redraw, and resolve vision, when an answer arrives
 	_, err := p.Run()
 	return err
 }
@@ -103,10 +104,15 @@ func New(eng *engine.Engine, sessionID, modelRef string) *Model {
 		}
 		m.ctxTokens = eng.EstimateSessionTokens(sessionID)
 	}
+	m.resolveVision()
 	return m
 }
 
-func (m *Model) Init() tea.Cmd { return textarea.Blink }
+// Init also sends one infoMsg: an answer that arrived before Run hooked up the
+// catalog's callback would otherwise go unnoticed.
+func (m *Model) Init() tea.Cmd {
+	return tea.Batch(textarea.Blink, func() tea.Msg { return infoMsg{} })
+}
 
 func (m *Model) busy() bool { return m.cancel != nil }
 
@@ -155,6 +161,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice(string(msg))
 	case switchMsg:
 		m.notice(fmt.Sprintf("model %s -> %s", msg.from, msg.to))
+	case infoMsg:
+		if !m.vision.known { // a server's answer may have just arrived
+			m.resolveVision()
+		}
 	case approvalMsg:
 		m.pending = &msg
 	case askMsg:
@@ -360,7 +370,7 @@ func (m *Model) handlePickerKey(msg tea.KeyPressMsg) {
 		m.picker = nil
 	case "enter":
 		if ref, ok := m.picker.selected(); ok {
-			m.modelRef = ref
+			m.selectModel(ref)
 			m.notice("model set to " + ref)
 			m.picker = nil
 		}
@@ -492,7 +502,7 @@ func (m *Model) modelCommand(arg string) tea.Cmd {
 		m.refresh()
 		return nil
 	}
-	m.modelRef = arg
+	m.selectModel(arg)
 	m.notice("model set to " + arg)
 	return nil
 }
@@ -576,7 +586,8 @@ func (m *Model) resume(id string) {
 		m.refresh()
 		return
 	}
-	m.sessionID, m.modelRef = info.ID, info.Model
+	m.sessionID = info.ID
+	m.selectModel(info.Model)
 	m.blocks = fromMessages(history)
 	m.ctxTokens = m.eng.EstimateSessionTokens(info.ID)
 	m.notice(fmt.Sprintf("resumed %s on %s", info.ID, info.Model))

@@ -47,6 +47,10 @@ func vlmModel(t *testing.T, vision bool) (*Model, *[]string) {
 	t.Helper()
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			fmt.Fprint(w, `{"data":[{"id":"b-model"},{"id":"a-model"}]}`)
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		bodies = append(bodies, string(b))
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -57,6 +61,7 @@ func vlmModel(t *testing.T, vision bool) (*Model, *[]string) {
 	m.eng.Config.Provider["fake"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
 	m.eng.Models = provider.NewCatalog()
 	m.eng.Models.Seed("fake", []provider.ModelInfo{{ID: "m", VisionKnown: true, Vision: vision}})
+	m.resolveVision() // as when the model was selected, now that the server's answer is known
 	return m, &bodies
 }
 
@@ -208,9 +213,13 @@ func TestDeletingAChipDropsItsImage(t *testing.T) {
 
 func TestSendRefusedAfterSwitchingToATextOnlyModel(t *testing.T) {
 	m, bodies := vlmModel(t, true)
+	m.eng.Models.Seed("fake", []provider.ModelInfo{
+		{ID: "m", VisionKnown: true, Vision: true},
+		{ID: "plain", VisionKnown: true, Vision: false},
+	})
 	m.Update(imageReady{img: imageprep.Image{Name: "a.png", MediaType: "image/png", Data: []byte("x")}})
 	typeText(m, "hi ")
-	m.eng.Models.Seed("fake", []provider.ModelInfo{{ID: "m", VisionKnown: true, Vision: false}})
+	m.command("/model fake/plain") // selecting a model resolves its vision support
 
 	_, cmd := m.Update(press("enter"))
 	if cmd != nil || m.busy() {
@@ -274,5 +283,138 @@ func TestChipsOrderFollowsTheText(t *testing.T) {
 	got := a.referenced("see " + two + " then " + one + " and " + two + " again, plus [Image #9]")
 	if len(got) != 2 || got[0].Name != "two" || got[1].Name != "one" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestVisionIsResolvedWhenAModelIsSelectedAndRemembered(t *testing.T) {
+	m, _ := vlmModel(t, true)
+	if !m.vision.known || !m.vision.supported {
+		t.Fatalf("the starting model should be resolved: %+v", m.vision)
+	}
+
+	// The server's answer changes, but the selected model's state is
+	// remembered until another model is selected.
+	m.eng.Models.Seed("fake", []provider.ModelInfo{
+		{ID: "m", VisionKnown: true, Vision: false},
+		{ID: "other", VisionKnown: true, Vision: false},
+		{ID: "eyes", VisionKnown: true, Vision: true},
+	})
+	img := imageprep.Image{Name: "a.png", MediaType: "image/png", Data: []byte("x")}
+	m.Update(imageReady{img: img})
+	if m.input.Value() != "[Image #1]" {
+		t.Fatalf("a remembered 'can see' state should still attach, input = %q", m.input.Value())
+	}
+
+	m.command("/model fake/other")
+	if !m.vision.known || m.vision.supported {
+		t.Fatalf("selecting a model resolves it again: %+v", m.vision)
+	}
+	m.input.Reset()
+	m.Update(imageReady{img: img})
+	if m.input.Value() != "" || !strings.Contains(lastNotice(t, m), "cannot see images") {
+		t.Fatal("a text-only selection must refuse")
+	}
+
+	m.command("/model fake/eyes")
+	if !m.vision.supported {
+		t.Fatalf("state = %+v", m.vision)
+	}
+}
+
+func TestPickerSelectionAndResumeResolveVision(t *testing.T) {
+	m, _ := vlmModel(t, true)
+	m.eng.Models.Seed("fake", []provider.ModelInfo{
+		{ID: "m", VisionKnown: true, Vision: true},
+		{ID: "a-model", VisionKnown: true, Vision: false},
+		{ID: "b-model", VisionKnown: true, Vision: true},
+	})
+	openPicker(t, m, "")
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m.Update(press("enter")) // the picker lists b-model, then a-model
+	if m.modelRef != "fake/a-model" || !m.vision.known || m.vision.supported {
+		t.Fatalf("picker selection: %s %+v", m.modelRef, m.vision)
+	}
+
+	id, _ := m.eng.Store.Create("fake/b-model", m.eng.Workspace.Root, "earlier")
+	m.command("/resume " + id)
+	if m.modelRef != "fake/b-model" || !m.vision.supported {
+		t.Fatalf("resume should resolve the session's model: %s %+v", m.modelRef, m.vision)
+	}
+}
+
+func TestUnknownVisionResolvesWhenTheServerAnswers(t *testing.T) {
+	m, _ := vlmModel(t, true)
+	m.eng.Models = provider.NewCatalog() // the server has not answered yet
+	m.eng.Models.Seed("fake", []provider.ModelInfo{{ID: "m"}})
+	m.resolveVision()
+	if m.vision.known {
+		t.Fatal("nothing is known yet")
+	}
+	img := imageprep.Image{Name: "a.png", MediaType: "image/png", Data: []byte("x")}
+	m.Update(imageReady{img: img})
+	if m.input.Value() != "[Image #1]" {
+		t.Fatal("unknown means the image is tried")
+	}
+
+	m.eng.Models.Seed("fake", []provider.ModelInfo{{ID: "m", VisionKnown: true, Vision: false}})
+	m.Update(infoMsg{}) // what the catalog's update callback sends
+	if !m.vision.known || m.vision.supported {
+		t.Fatalf("the late answer should be picked up: %+v", m.vision)
+	}
+	m.Update(infoMsg{}) // once known it is remembered, not re-asked
+	m.eng.Models.Seed("fake", []provider.ModelInfo{{ID: "m", VisionKnown: true, Vision: true}})
+	m.Update(infoMsg{})
+	if m.vision.supported {
+		t.Fatal("a known answer stays until another model is selected")
+	}
+}
+
+func TestPromptBoxShowsVisionSupport(t *testing.T) {
+	m, _ := vlmModel(t, true)
+	if got := plain(m.promptBox(100)); !strings.Contains(got, "vision") || strings.Contains(got, "text only") {
+		t.Fatalf("prompt = %q", got)
+	}
+	m.vision = visionState{known: true}
+	if got := plain(m.promptBox(100)); !strings.Contains(got, "text only") {
+		t.Fatalf("prompt = %q", got)
+	}
+	m.vision = visionState{}
+	if got := plain(m.promptBox(100)); strings.Contains(got, "vision") || strings.Contains(got, "text only") {
+		t.Fatalf("unknown should say nothing: %q", got)
+	}
+}
+
+func TestInitAsksForOneRefreshSoEarlyAnswersAreNotLost(t *testing.T) {
+	m, _ := vlmModel(t, true)
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatal("Init should return commands")
+	}
+	var sawInfo bool
+	for _, msg := range runBatch(cmd) {
+		if _, ok := msg.(infoMsg); ok {
+			sawInfo = true
+		}
+	}
+	if !sawInfo {
+		t.Fatal("Init must send an infoMsg")
+	}
+}
+
+// runBatch runs a command and everything it batches, skipping the blinking cursor.
+func runBatch(cmd tea.Cmd) []tea.Msg {
+	switch msg := cmd().(type) {
+	case tea.BatchMsg:
+		var out []tea.Msg
+		for _, c := range msg {
+			if c != nil {
+				out = append(out, runBatch(c)...)
+			}
+		}
+		return out
+	case nil:
+		return nil
+	default:
+		return []tea.Msg{msg}
 	}
 }
