@@ -2,17 +2,20 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/charmbracelet/x/ansi"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
@@ -513,32 +516,6 @@ func TestAccentIsGreenAndErrorsStayRed(t *testing.T) {
 	}
 }
 
-func TestMCPCommand(t *testing.T) {
-	m, _ := newModel(t)
-	m.command("/mcp")
-	if last := m.blocks[len(m.blocks)-1]; last.kind != blockNotice || !strings.Contains(last.text, "no MCP servers") {
-		t.Fatalf("expected a hint when none are configured, got %+v", last)
-	}
-
-	mgr := mcp.NewManager(map[string]config.MCPServer{
-		"down": {Type: config.MCPRemote, URL: "http://127.0.0.1:1/mcp", Transport: "http", OAuth: &config.MCPOAuth{Disabled: true}},
-		"off":  {Type: config.MCPRemote, URL: "http://127.0.0.1:1/mcp", Enabled: new(bool)},
-	}, nil, mcp.Options{})
-	defer mgr.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	mgr.Start(ctx)
-	mgr.Wait(ctx)
-	m.eng.MCP = mgr
-
-	m.command("/mcp")
-	got := m.blocks[len(m.blocks)-1].text
-	if !strings.Contains(got, "down: failed") || !strings.Contains(got, "off: disabled") {
-		t.Fatalf("status lines missing: %q", got)
-	}
-}
-
-// ask starts a question the way the engine would and delivers it to the UI.
 func ask(t *testing.T, m *Model, q string, options ...string) (*Approver, chan tools.Answer) {
 	t.Helper()
 	a := NewApprover()
@@ -705,5 +682,140 @@ func TestQuestionBlockRenders(t *testing.T) {
 	out := plain(render([]block{{kind: blockQuestion, text: "Which?\nTour"}}, renderOpts{width: 40, md: &md}))
 	if !strings.Contains(out, "Which?") || !strings.Contains(out, "Tour") {
 		t.Fatalf("out = %q", out)
+	}
+}
+
+// mcpFixture builds a manager over in-process servers that fail on demand.
+type mcpFixture struct {
+	mu      sync.Mutex
+	failing map[string]bool
+	servers map[string]config.MCPServer
+}
+
+func (f *mcpFixture) manager(t *testing.T) *mcp.Manager {
+	t.Helper()
+	m := mcp.NewManager(f.servers, nil, mcp.Options{
+		Transport: func(name string, _ config.MCPServer) (mcpsdk.Transport, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.failing[name] {
+				return nil, errors.New(name + " is down")
+			}
+			client, server := mcpsdk.NewInMemoryTransports()
+			srv := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "fake", Version: "1"}, nil)
+			mcpsdk.AddTool(srv, &mcpsdk.Tool{Name: "ping", Description: "answers pong"},
+				func(context.Context, *mcpsdk.CallToolRequest, struct{}) (*mcpsdk.CallToolResult, any, error) {
+					return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "pong"}}}, nil, nil
+				})
+			_, err := srv.Connect(context.Background(), server, nil)
+			return client, err
+		},
+		Source: func() (map[string]config.MCPServer, error) { return f.servers, nil },
+	})
+	t.Cleanup(m.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	m.Start(ctx)
+	m.Wait(ctx)
+	return m
+}
+
+func remoteServer() config.MCPServer {
+	return config.MCPServer{Type: config.MCPRemote, URL: "http://x.example/mcp"}
+}
+
+func lastNotice(t *testing.T, m *Model) string {
+	t.Helper()
+	last := m.blocks[len(m.blocks)-1]
+	if last.kind != blockNotice {
+		t.Fatalf("expected a notice, got %+v", last)
+	}
+	return last.text
+}
+
+func TestMCPCommandListsAndShowsDetails(t *testing.T) {
+	m, _ := newModel(t)
+	m.eng.MCP = mcp.NewManager(nil, nil, mcp.Options{})
+	m.command("/mcp")
+	if got := lastNotice(t, m); !strings.Contains(got, "no MCP servers configured") || !strings.Contains(got, "/mcp reload") {
+		t.Fatalf("empty hint = %q", got)
+	}
+
+	f := &mcpFixture{failing: map[string]bool{"down": true}, servers: map[string]config.MCPServer{"up": remoteServer(), "down": remoteServer()}}
+	m.eng.MCP = f.manager(t)
+
+	m.command("/mcp")
+	got := lastNotice(t, m)
+	if !strings.Contains(got, "up: connected, 1 tools") || !strings.Contains(got, "down: failed: down is down") {
+		t.Fatalf("list = %q", got)
+	}
+	m.command("/mcp up")
+	got = lastNotice(t, m)
+	for _, want := range []string{"state:     connected", "up_ping: answers pong", "server:    fake 1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("detail missing %q:\n%s", want, got)
+		}
+	}
+	m.command("/mcp nosuch")
+	if got := lastNotice(t, m); !strings.Contains(got, `no MCP server named "nosuch"`) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMCPReloadAndRestartCommands(t *testing.T) {
+	m, _ := newModel(t)
+	f := &mcpFixture{failing: map[string]bool{"flaky": true}, servers: map[string]config.MCPServer{"flaky": remoteServer()}}
+	m.eng.MCP = f.manager(t)
+
+	f.mu.Lock()
+	f.failing["flaky"] = false
+	f.servers["fresh"] = remoteServer() // as if added with `yolo mcp add` elsewhere
+	f.mu.Unlock()
+
+	cmd := m.command("/mcp reload")
+	if !strings.Contains(lastNotice(t, m), "reloading") || cmd == nil {
+		t.Fatal("reload should announce itself and return a command")
+	}
+	msgs := runCmd(cmd)
+	if len(msgs) != 1 {
+		t.Fatalf("msgs = %v", msgs)
+	}
+	m.Update(msgs[0])
+	got := lastNotice(t, m)
+	if !strings.Contains(got, "fresh: added, 1 tools") || !strings.Contains(got, "flaky: retried, tools 0 → 1") {
+		t.Fatalf("reload report = %q", got)
+	}
+
+	cmd = m.command("/mcp restart fresh")
+	m.Update(runCmd(cmd)[0])
+	if got := lastNotice(t, m); !strings.Contains(got, "fresh: restarted, 1 tools") {
+		t.Fatalf("restart report = %q", got)
+	}
+	if m.command("/mcp restart"); !strings.Contains(lastNotice(t, m), "usage: /mcp restart NAME") {
+		t.Fatal("restart needs a name")
+	}
+	cmd = m.command("/mcp restart ghost")
+	m.Update(runCmd(cmd)[0])
+	if last := m.blocks[len(m.blocks)-1]; last.kind != blockError || !strings.Contains(last.text, "ghost") {
+		t.Fatalf("unknown server should be an error: %+v", last)
+	}
+}
+
+func TestStatusBarShowsMCPHealth(t *testing.T) {
+	m, _ := newModel(t)
+	if strings.Contains(plain(m.statusLine(100)), "MCP") {
+		t.Fatal("no indicator without servers")
+	}
+	f := &mcpFixture{failing: map[string]bool{"b": true}, servers: map[string]config.MCPServer{"a": remoteServer(), "b": remoteServer()}}
+	m.eng.MCP = f.manager(t)
+	if got := plain(m.statusLine(100)); !strings.Contains(got, "MCP 1/2") {
+		t.Fatalf("status = %q", got)
+	}
+	f.mu.Lock()
+	f.failing["b"] = false
+	f.mu.Unlock()
+	m.eng.MCP.Reload(context.Background())
+	if got := plain(m.statusLine(100)); !strings.Contains(got, "MCP 2/2") {
+		t.Fatalf("status after reload = %q", got)
 	}
 }

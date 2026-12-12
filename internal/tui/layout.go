@@ -108,6 +108,15 @@ func (m *Model) statusLine(width int) string {
 		left = m.spinner() + " " + boldStyle.Render("esc") + " " + dimStyle.Render("interrupt")
 	}
 	right := boldStyle.Render("/help") + " " + dimStyle.Render("commands")
+	if m.eng.MCP != nil {
+		if up, total := m.eng.MCP.Counts(); total > 0 {
+			style := dimStyle
+			if up < total {
+				style = warnStyle
+			}
+			right = style.Render(fmt.Sprintf("MCP %d/%d", up, total)) + "  " + right
+		}
+	}
 	if m.ctxTokens > 0 {
 		used := formatTokens(m.ctxTokens)
 		if pct, ok := m.contextPercent(); ok {
