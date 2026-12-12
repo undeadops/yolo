@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -141,5 +144,39 @@ func TestResumeWithoutFlagUsesSessionModelAndFreshWhenNone(t *testing.T) {
 	}
 	if infos, _ := store.List(10); len(infos) != 2 {
 		t.Fatalf("want 2 sessions, got %d", len(infos))
+	}
+}
+
+func TestLoadImages(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "a.png")
+	var buf bytes.Buffer
+	png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+	os.WriteFile(good, buf.Bytes(), 0o644)
+	bad := filepath.Join(dir, "b.png")
+	os.WriteFile(bad, []byte("not an image"), 0o644)
+
+	parts, err := loadImages([]string{good})
+	if err != nil || len(parts) != 1 || parts[0].MediaType != "image/png" || parts[0].Filename != "a.png" {
+		t.Fatalf("parts = %+v %v", parts, err)
+	}
+	if _, err := loadImages([]string{bad}); err == nil || !strings.Contains(err.Error(), "b.png") {
+		t.Fatalf("a bad file should be named in the error: %v", err)
+	}
+	if _, err := loadImages([]string{filepath.Join(dir, "missing.png")}); err == nil {
+		t.Fatal("missing file")
+	}
+	if parts, err := loadImages(nil); err != nil || parts != nil {
+		t.Fatalf("no images: %v %v", parts, err)
+	}
+}
+
+func TestImageFlagNeedsAPrompt(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "yolo.json")
+	os.WriteFile(cfgPath, []byte(`{}`), 0o600)
+	t.Setenv("XDG_DATA_HOME", dir)
+	if err := execute(options{configPath: cfgPath, images: stringList{"x.png"}}); err == nil || !strings.Contains(err.Error(), "--image needs a prompt") {
+		t.Fatalf("err = %v", err)
 	}
 }

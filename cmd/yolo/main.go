@@ -7,10 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"charm.land/fantasy"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/imageprep"
 	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/permission"
 	"github.com/undeadops/yolo/internal/provider"
@@ -28,8 +32,15 @@ type options struct {
 	resume     bool
 	sessionID  string
 	yes        bool
+	images     stringList
 	prompt     string
 }
+
+// stringList is a flag that can be given more than once.
+type stringList []string
+
+func (s *stringList) String() string     { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 func main() {
 	if len(os.Args) == 2 {
@@ -57,6 +68,7 @@ func main() {
 	flag.BoolVar(&o.resume, "c", false, "shorthand for --continue")
 	flag.StringVar(&o.sessionID, "resume", "", "resume the session with this id")
 	flag.BoolVar(&o.yes, "yes", false, "approve every write and shell command without asking")
+	flag.Var(&o.images, "image", "attach an image file to the prompt (repeatable; needs a prompt and a vision model)")
 	flag.Parse()
 	o.prompt = flag.Arg(0)
 
@@ -120,6 +132,9 @@ func execute(o options) error {
 		return printSessions(os.Stdout, store)
 	}
 	interactive := o.prompt == ""
+	if interactive && len(o.images) > 0 {
+		return fmt.Errorf("--image needs a prompt: yolo --image shot.png \"what is wrong here?\" (in the UI, use ctrl+v or /image)")
+	}
 	if interactive && !isTerminal(os.Stdin) {
 		return fmt.Errorf(`no prompt given and stdin is not a terminal; usage: yolo [--continue | --resume ID] [--model provider/model] ["prompt"]`)
 	}
@@ -217,6 +232,28 @@ func printSessions(w io.Writer, store *session.Store) error {
 	return nil
 }
 
+// loadImages reads and prepares the files named by --image.
+func loadImages(paths []string) ([]fantasy.FilePart, error) {
+	var parts []fantasy.FilePart
+	for _, path := range paths {
+		if rest, ok := strings.CutPrefix(path, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				path = filepath.Join(home, rest)
+			}
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		img, err := imageprep.Prepare(data, filepath.Base(path))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		parts = append(parts, fantasy.FilePart{Filename: img.Name, MediaType: img.MediaType, Data: img.Data})
+	}
+	return parts, nil
+}
+
 // run answers one prompt, streaming to out and reporting tool calls on status.
 func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, o options) error {
 	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
@@ -224,10 +261,15 @@ func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *
 		return err
 	}
 	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr}
+	images, err := loadImages(o.images)
+	if err != nil {
+		return err
+	}
 	turn := engine.Turn{
 		SessionID: prev.ID,
 		ModelRef:  firstNonEmpty(o.modelRef, prev.Model, cfg.Model),
 		Prompt:    o.prompt,
+		Images:    images,
 	}
 	_, err = eng.Run(context.Background(), turn, engine.PrintEvents(out, status))
 	fmt.Fprintln(out)

@@ -53,6 +53,32 @@ func (e *Engine) catalog() *provider.Catalog {
 	return e.Models
 }
 
+// Vision reports whether a model accepts images. known is false when nothing
+// says: a local server that does not report model types and no `vision`
+// setting in the config. Claude models take images. Like ContextWindow it
+// never blocks, and starts a background lookup when it has to guess.
+func (e *Engine) Vision(modelRef string) (supported, known bool) {
+	providerID, modelID, err := config.ParseModelRef(modelRef)
+	if err != nil {
+		return false, false
+	}
+	pcfg, ok := e.Config.Provider[providerID]
+	if !ok {
+		return false, false
+	}
+	if v := e.Config.ModelHints(providerID, modelID).Vision; v != nil {
+		return *v, true
+	}
+	if pcfg.Type == config.TypeAnthropic {
+		return true, true
+	}
+	if info, ok := e.catalog().Info(providerID, modelID); ok && info.VisionKnown {
+		return info.Vision, true
+	}
+	e.catalog().RefreshAsync(providerID, pcfg)
+	return false, false
+}
+
 // ContextWindow returns the model's context window in tokens, or 0 when it is
 // not known yet. A window set in the config wins; otherwise it is what the
 // server reports. It never blocks: an unknown window starts a background
@@ -86,6 +112,7 @@ type Turn struct {
 	SessionID string // empty starts a new session
 	ModelRef  string // provider/model
 	Prompt    string
+	Images    []fantasy.FilePart // attached to the prompt
 }
 
 type Result struct {
@@ -118,6 +145,12 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	hints := e.Config.ModelHints(providerID, modelID)
 	e.catalog().Refresh(ctx, providerID, pcfg) // a few seconds at most, once
 	window := e.ContextWindow(t.ModelRef)
+	if vision, known := e.Vision(t.ModelRef); known && !vision {
+		if len(t.Images) > 0 {
+			return Result{SessionID: t.SessionID}, fmt.Errorf("%s does not accept images; pick a vision model with /model", t.ModelRef)
+		}
+		live = live.withoutImages()
+	}
 	live = e.compactIfFull(ctx, t, live, model, window, ev)
 	history := fitHistory(live.messages(), t.Prompt, window, ev)
 	maxSteps := hints.MaxSteps
@@ -141,6 +174,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	)
 	result, err := agent.Stream(ctx, fantasy.AgentStreamCall{
 		Prompt:   t.Prompt,
+		Files:    t.Images,
 		Messages: history,
 		OnTextDelta: func(_, text string) error {
 			if ev.Text != nil {
@@ -260,7 +294,7 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
 			return Result{}, err
 		}
 	}
-	msgs := []fantasy.Message{fantasy.NewUserMessage(t.Prompt)}
+	msgs := []fantasy.Message{fantasy.NewUserMessage(t.Prompt, t.Images...)}
 	for _, step := range result.Steps {
 		msgs = append(msgs, step.Messages...)
 	}

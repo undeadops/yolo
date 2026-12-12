@@ -1,10 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -172,5 +175,70 @@ func TestOpenMigratesAnOlderDatabase(t *testing.T) {
 		t.Fatal(err)
 	} else {
 		again.Close()
+	}
+}
+
+func imageMessage(data []byte) fantasy.Message {
+	return fantasy.NewUserMessage("look at this", fantasy.FilePart{Filename: "shot.png", MediaType: "image/png", Data: data})
+}
+
+func TestImagesAreStoredAsFilesNotInRows(t *testing.T) {
+	s := open(t)
+	id, _ := s.Create("m", "/w", "pic")
+	data := bytes.Repeat([]byte{0x89, 'P', 'N', 'G'}, 5000) // 20 KB
+	msg := imageMessage(data)
+	if err := s.Append(id, "m", []fantasy.Message{msg}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(id, "m", []fantasy.Message{imageMessage(data)}); err != nil { // same image again
+		t.Fatal(err)
+	}
+
+	var body string
+	if err := s.db.QueryRow(`SELECT body FROM messages WHERE session_id = ? ORDER BY id LIMIT 1`, id).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > 1000 {
+		t.Fatalf("the row holds %d bytes: the image should live in a file", len(body))
+	}
+	files, _ := os.ReadDir(s.imagesDir)
+	if len(files) != 1 {
+		t.Fatalf("identical images share one file, got %d", len(files))
+	}
+	if info, _ := files[0].Info(); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode().Perm())
+	}
+
+	msgs, err := s.Messages(id)
+	if err != nil || len(msgs) != 2 {
+		t.Fatalf("%v %d", err, len(msgs))
+	}
+	fp, ok := msgs[0].Content[1].(fantasy.FilePart)
+	if !ok || !bytes.Equal(fp.Data, data) || fp.MediaType != "image/png" {
+		t.Fatalf("image not restored: %+v", msgs[0].Content[1])
+	}
+	rows, _ := s.Rows(id)
+	if fp, ok := rows[1].Message.Content[1].(fantasy.FilePart); !ok || !bytes.Equal(fp.Data, data) {
+		t.Fatal("Rows must restore images too")
+	}
+	if orig := msg.Content[1].(fantasy.FilePart); len(orig.Data) != len(data) {
+		t.Fatal("the caller's message must not be modified")
+	}
+}
+
+func TestMissingImageFileBecomesANote(t *testing.T) {
+	s := open(t)
+	id, _ := s.Create("m", "/w", "pic")
+	s.Append(id, "m", []fantasy.Message{imageMessage([]byte("abc"))})
+	files, _ := os.ReadDir(s.imagesDir)
+	os.Remove(filepath.Join(s.imagesDir, files[0].Name()))
+
+	msgs, err := s.Messages(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, ok := msgs[0].Content[1].(fantasy.TextPart)
+	if !ok || !strings.Contains(note.Text, "no longer available") {
+		t.Fatalf("got %+v", msgs[0].Content[1])
 	}
 }

@@ -141,6 +141,35 @@ file reached by symlink, or identical content, is loaded once. Each file is
 capped at 32 KB. Loading is silent. `@file` imports
 inside these files are not followed yet.
 
+## Images
+
+Attach images to a message when the model can see them (Claude, or a local
+vision model; oMLX marks those `vlm`). Terminals can only paste text, so there
+are three ways in:
+
+- **`ctrl+v`** reads an image from the system clipboard: `osascript` on macOS
+  (a screenshot copied with `cmd+ctrl+shift+4` works), `wl-paste` or `xclip` on
+  Linux. No CGO, nothing to install on macOS.
+- **Drag a file into the terminal**, or paste its path: an existing image file
+  (png, jpg, gif, webp, tiff, bmp) attaches instead of pasting text. Quoted
+  paths, `\ ` escaped spaces, `file://` and `~/` work, and several files at once.
+- **`/image PATH`**, and `yolo --image shot.png "what is wrong here?"` for
+  one-shot runs (repeatable).
+
+An attached image shows as `[Image #1]` in the prompt box; deleting the chip
+(backspace removes it whole) drops the image. Images over 1568 px on the long
+side or 4.5 MB are scaled down first, and TIFF/BMP are converted to PNG; at most
+6 per message.
+
+yolo asks the server whether a model sees images (`model_type: vlm` and
+similar). A text-only model refuses with a message instead of failing, and a
+session's earlier images are replaced by a note when you switch to one. If a
+server does not say, the image is tried; override with
+`"models": {"my-model": {"vision": true}}`. Images are stored as `0600` files in
+`~/.local/share/yolo/images/` next to the session database, so sessions keep
+them across `--resume` without bloating the database. Each image counts as a flat
+1500 tokens in the context estimate.
+
 ## MCP servers
 
 yolo can use tools from MCP servers. Add them from the command line (the

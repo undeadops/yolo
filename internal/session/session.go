@@ -4,6 +4,7 @@ package session
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -55,7 +57,8 @@ type Info struct {
 }
 
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	imagesDir string // images live here as files, so message rows stay small
 }
 
 // DefaultPath returns $XDG_DATA_HOME/yolo/yolo.db, or ~/.local/share/yolo/yolo.db.
@@ -87,7 +90,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, imagesDir: filepath.Join(filepath.Dir(path), "images")}, nil
 }
 
 // addColumn adds a column to a table that may predate it. SQLite has no
@@ -149,6 +152,10 @@ func (s *Store) Append(id, model string, msgs []fantasy.Message) error {
 	}
 	defer tx.Rollback()
 	for _, m := range msgs {
+		m, err := s.externalize(m)
+		if err != nil {
+			return fmt.Errorf("save image: %w", err)
+		}
 		body, err := json.Marshal(m)
 		if err != nil {
 			return fmt.Errorf("encode message: %w", err)
@@ -183,7 +190,7 @@ func (s *Store) Messages(id string) ([]fantasy.Message, error) {
 		if err := json.Unmarshal([]byte(body), &m); err != nil {
 			return nil, fmt.Errorf("decode message: %w", err)
 		}
-		msgs = append(msgs, m)
+		msgs = append(msgs, s.rehydrate(m))
 	}
 	return msgs, rows.Err()
 }
@@ -252,6 +259,7 @@ func (s *Store) Rows(id string) ([]Row, error) {
 		if err := json.Unmarshal([]byte(body), &r.Message); err != nil {
 			return nil, fmt.Errorf("decode message: %w", err)
 		}
+		r.Message = s.rehydrate(r.Message)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -286,4 +294,76 @@ func (s *Store) LatestSummary(id string) (Summary, bool, error) {
 func (s *Store) SetContextTokens(id string, tokens int) error {
 	_, err := s.db.Exec(`UPDATE sessions SET context_tokens = ? WHERE id = ?`, tokens, id)
 	return err
+}
+
+var storedImageName = regexp.MustCompile(`^[0-9a-f]{16}\.(png|jpg|gif|webp)$`)
+
+// externalize writes each image in the message to a file named by its content
+// and leaves only that name in the stored message.
+func (s *Store) externalize(m fantasy.Message) (fantasy.Message, error) {
+	var parts []fantasy.MessagePart
+	for i, part := range m.Content {
+		fp, ok := part.(fantasy.FilePart)
+		if !ok || len(fp.Data) == 0 {
+			continue
+		}
+		if parts == nil {
+			parts = append([]fantasy.MessagePart(nil), m.Content...)
+		}
+		sum := sha256.Sum256(fp.Data)
+		name := fmt.Sprintf("%x.%s", sum[:8], extensionFor(fp.MediaType))
+		path := filepath.Join(s.imagesDir, name)
+		if _, err := os.Stat(path); err != nil {
+			if err := os.MkdirAll(s.imagesDir, 0o700); err != nil {
+				return m, err
+			}
+			if err := os.WriteFile(path, fp.Data, 0o600); err != nil {
+				return m, err
+			}
+		}
+		fp.Data, fp.Filename = nil, name
+		parts[i] = fp
+	}
+	if parts != nil {
+		m.Content = parts
+	}
+	return m, nil
+}
+
+// rehydrate reads stored images back in. An image whose file is gone becomes
+// a short note so the conversation still loads.
+func (s *Store) rehydrate(m fantasy.Message) fantasy.Message {
+	var parts []fantasy.MessagePart
+	for i, part := range m.Content {
+		fp, ok := part.(fantasy.FilePart)
+		if !ok || len(fp.Data) > 0 || !storedImageName.MatchString(fp.Filename) {
+			continue
+		}
+		if parts == nil {
+			parts = append([]fantasy.MessagePart(nil), m.Content...)
+		}
+		data, err := os.ReadFile(filepath.Join(s.imagesDir, fp.Filename))
+		if err != nil {
+			parts[i] = fantasy.TextPart{Text: "[image no longer available]"}
+			continue
+		}
+		fp.Data = data
+		parts[i] = fp
+	}
+	if parts != nil {
+		m.Content = parts
+	}
+	return m
+}
+
+func extensionFor(mediaType string) string {
+	switch mediaType {
+	case "image/png":
+		return "png"
+	case "image/gif":
+		return "gif"
+	case "image/webp":
+		return "webp"
+	}
+	return "jpg"
 }
