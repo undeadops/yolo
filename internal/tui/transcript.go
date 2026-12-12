@@ -54,7 +54,7 @@ func render(blocks []block, o renderOpts) string {
 		case blockNotice:
 			parts = append(parts, wrap.Render(warnStyle.Render("◈ "+b.text)))
 		case blockError:
-			parts = append(parts, bar("error: "+b.text, o.width, colAccent))
+			parts = append(parts, bar("error: "+b.text, o.width, colError))
 		}
 	}
 	return strings.Join(parts, "\n\n")

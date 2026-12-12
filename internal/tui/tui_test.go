@@ -493,3 +493,16 @@ func TestTickIgnoredWhenIdleAndRendersDirtyText(t *testing.T) {
 		t.Fatal("tick should draw pending text")
 	}
 }
+
+func TestAccentIsGreenAndErrorsStayRed(t *testing.T) {
+	var md mdCache
+	user := render([]block{{kind: blockUser, text: "hi"}}, renderOpts{width: 40, md: &md})
+	failure := render([]block{{kind: blockError, text: "boom"}}, renderOpts{width: 40, md: &md})
+	// 24-bit foreground codes for #6f9f82 and #e06c75.
+	if !strings.Contains(user, "38;2;111;159;130") || strings.Contains(user, "38;2;224;108;117") {
+		t.Fatalf("user bar should be green, not red: %q", user)
+	}
+	if !strings.Contains(failure, "38;2;224;108;117") {
+		t.Fatalf("error bar should stay red: %q", failure)
+	}
+}

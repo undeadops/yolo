@@ -5,11 +5,14 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Colors follow opencode's dark look: a raised panel for the prompt and user
-// messages, a red accent bar, and quiet grey for secondary text.
+// Colors follow opencode's dark look, with a muted green accent instead of its
+// red so the two are easy to tell apart: a raised panel for the prompt and
+// user messages, an accent bar, and quiet grey for secondary text. Red is kept
+// for errors.
 var (
 	colPanel  = lipgloss.Color("#2f3242")
-	colAccent = lipgloss.Color("#e06c75")
+	colAccent = lipgloss.Color("#6f9f82")
+	colError  = lipgloss.Color("#e06c75")
 	colDim    = lipgloss.Color("#7f849c")
 	colText   = lipgloss.Color("#d8dae5")
 	colWarn   = lipgloss.Color("#e5c07b")
@@ -17,11 +20,10 @@ var (
 )
 
 var (
-	dimStyle    = lipgloss.NewStyle().Foreground(colDim)
-	boldStyle   = lipgloss.NewStyle().Bold(true).Foreground(colText)
-	warnStyle   = lipgloss.NewStyle().Foreground(colWarn)
-	accentStyle = lipgloss.NewStyle().Foreground(colAccent)
-	errorStyle  = lipgloss.NewStyle().Foreground(colAccent)
+	dimStyle   = lipgloss.NewStyle().Foreground(colDim)
+	boldStyle  = lipgloss.NewStyle().Bold(true).Foreground(colText)
+	warnStyle  = lipgloss.NewStyle().Foreground(colWarn)
+	errorStyle = lipgloss.NewStyle().Foreground(colError)
 )
 
 // bar renders text as a panel with a coloured bar down its left edge.
