@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
@@ -130,6 +131,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askMsg:
 		m.question = newQuestion(msg)
 		m.input.Reset()
+	case mcpDone:
+		if msg.err != nil {
+			m.blocks = append(m.blocks, block{kind: blockError, text: msg.err.Error()})
+			m.refresh()
+		} else {
+			m.notice(strings.Join(msg.lines, "\n"))
+		}
 	case modelsMsg:
 		if m.picker != nil {
 			m.picker.load(msg.models, msg.problems)
@@ -194,16 +202,72 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *Model) showMCP() {
-	if m.eng.MCP == nil {
-		m.notice("no MCP servers configured. Add one outside yolo with: yolo mcp add NAME URL")
-		return
+// mcpDone carries the outcome of a reload or restart back to the UI.
+type mcpDone struct {
+	lines []string
+	err   error
+}
+
+// mcpCommand handles /mcp, /mcp NAME, /mcp reload and /mcp restart NAME.
+func (m *Model) mcpCommand(arg string) tea.Cmd {
+	mgr := m.eng.MCP
+	if mgr == nil {
+		m.notice("MCP is not available")
+		return nil
 	}
-	var lines []string
-	for _, st := range m.eng.MCP.Status() {
-		lines = append(lines, st.Summary())
+	verb, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch {
+	case verb == "reload":
+		m.notice("reloading MCP servers…")
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			changes, err := mgr.Reload(ctx)
+			var lines []string
+			for _, c := range changes {
+				lines = append(lines, c.String())
+			}
+			if len(lines) == 0 && err == nil {
+				lines = []string{"no MCP servers configured"}
+			}
+			return mcpDone{lines: lines, err: err}
+		}
+	case verb == "restart":
+		if rest == "" {
+			m.notice("usage: /mcp restart NAME")
+			return nil
+		}
+		m.notice("restarting " + rest + "…")
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			change, err := mgr.Restart(ctx, rest)
+			return mcpDone{lines: []string{change.String()}, err: err}
+		}
 	}
-	m.notice("MCP servers\n" + strings.Join(lines, "\n"))
+
+	statuses := mgr.Status()
+	if arg != "" {
+		for _, st := range statuses {
+			if st.Name == arg {
+				m.notice(st.Detail())
+				return nil
+			}
+		}
+		m.notice(fmt.Sprintf("no MCP server named %q. Use /mcp to list them, /mcp reload to pick up new ones.", arg))
+		return nil
+	}
+	if len(statuses) == 0 {
+		m.notice("no MCP servers configured. Add one with: yolo mcp add NAME URL, then /mcp reload")
+		return nil
+	}
+	lines := make([]string, len(statuses))
+	for i, st := range statuses {
+		lines[i] = st.Summary()
+	}
+	m.notice("MCP servers (/mcp NAME for details, /mcp reload to refresh)\n" + strings.Join(lines, "\n"))
+	return nil
 }
 
 func (m *Model) toggleTools() {
@@ -306,13 +370,13 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/tools":
 		m.toggleTools()
 	case "/mcp":
-		m.showMCP()
+		return m.mcpCommand(arg)
 	case "/sessions":
 		m.listSessions()
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /mcp  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /mcp [reload|NAME]  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details")
 	}
 	return nil

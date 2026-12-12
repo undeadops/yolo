@@ -133,7 +133,13 @@ func execute(o options) error {
 		return err
 	}
 	ws := &tools.Workspace{Root: root, ExtraRoots: extra}
-	mgr := startMCP(context.Background(), cfg)
+	mgr := startMCP(context.Background(), cfg, func() (map[string]config.MCPServer, error) {
+		fresh, err := config.Load(o.configPath)
+		if err != nil {
+			return nil, err
+		}
+		return fresh.MCP, nil
+	})
 	if mgr != nil {
 		defer mgr.Close()
 	}

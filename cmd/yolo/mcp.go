@@ -17,6 +17,7 @@ const mcpUsage = `usage:
   yolo mcp add [flags] NAME URL              add a remote (HTTP) server
   yolo mcp add [flags] NAME -- COMMAND [ARGS...]   add a local (stdio) server
   yolo mcp list                              show servers and whether they connect
+  yolo mcp get NAME                          details: transport, auth, tools
   yolo mcp remove NAME                       remove a server
   yolo mcp auth NAME                         log in to a server that uses OAuth
   yolo mcp logout NAME                       forget a server's saved login
@@ -50,6 +51,8 @@ func runMCP(args []string, stdout, stderr io.Writer) error {
 		return mcpRemove(rest, stdout)
 	case "list", "ls":
 		return mcpList(stdout)
+	case "get", "show":
+		return mcpGet(rest, stdout)
 	case "auth", "login":
 		return mcpAuth(rest, stdout, stderr)
 	case "logout":
@@ -324,6 +327,32 @@ func describe(s config.MCPServer) string {
 	return s.URL
 }
 
+func mcpGet(args []string, out io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: yolo mcp get NAME")
+	}
+	cfg, err := loadMCPConfig()
+	if err != nil {
+		return err
+	}
+	srv, ok := cfg.MCP[args[0]]
+	if !ok {
+		return fmt.Errorf("no server named %q; see: yolo mcp list", args[0])
+	}
+	store, err := authStore()
+	if err != nil {
+		return err
+	}
+	mgr := mcp.NewManager(map[string]config.MCPServer{args[0]: srv}, store, mcp.Options{})
+	defer mgr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	mgr.Start(ctx)
+	mgr.Wait(ctx)
+	fmt.Fprintln(out, mgr.Status()[0].Detail())
+	return nil
+}
+
 func mcpAuth(args []string, out, errw io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("usage: yolo mcp auth NAME")
@@ -384,17 +413,14 @@ func mcpLogout(args []string, out io.Writer) error {
 	return nil
 }
 
-// startMCP connects the configured servers in the background. It returns nil
-// when none are configured.
-func startMCP(ctx context.Context, cfg *config.Config) *mcp.Manager {
-	if len(cfg.MCP) == 0 {
-		return nil
-	}
+// startMCP connects the configured servers in the background. source lets a
+// running session pick up servers added later (see /mcp reload).
+func startMCP(ctx context.Context, cfg *config.Config, source func() (map[string]config.MCPServer, error)) *mcp.Manager {
 	var store *mcp.AuthStore
 	if s, err := authStore(); err == nil {
 		store = s
 	}
-	mgr := mcp.NewManager(cfg.MCP, store, mcp.Options{})
+	mgr := mcp.NewManager(cfg.MCP, store, mcp.Options{Source: source})
 	mgr.Start(ctx)
 	return mgr
 }

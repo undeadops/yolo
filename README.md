@@ -128,6 +128,7 @@ syntax follows `claude mcp add`) or in the config:
 yolo mcp add cairn https://cairn.example/mcp -H "Authorization: Bearer ${CAIRN_TOKEN}"
 yolo mcp add files -e ROOT=/srv -- npx -y @modelcontextprotocol/server-filesystem /srv
 yolo mcp list                  # connect to each and show state, tool count, errors
+yolo mcp get cairn             # transport, server version, auth, approval mode, every tool
 yolo mcp remove cairn
 ```
 
@@ -165,5 +166,13 @@ top-level keys, and sets the file to mode 0600.
   `--client-secret` and `--scope` (or `oauth.clientId`, `clientSecret`,
   `scope` in the config); `--no-oauth` / `"oauth": false` turns it off.
   A static `Authorization` header works without any of this.
-- **Not supported yet:** MCP resources and prompts (tools only), and
-  reloading a server's tool list while yolo runs.
+- **Reload and status in the UI:** `/mcp` lists servers, `/mcp NAME` shows the
+  same detail as `yolo mcp get`, `/mcp reload` re-reads your config (so a server
+  added with `yolo mcp add` in another terminal appears, a removed one goes
+  away, a changed one reconnects), retries servers that failed or need a login,
+  and refreshes the tool list of healthy ones. `/mcp restart NAME` reconnects
+  one server. A server that announces a changed tool list is picked up
+  automatically, and one whose connection drops is marked failed (its tools stop
+  being offered) until you reload or restart it. Auth is described, never
+  shown: `static headers`, or `oauth: logged in, refreshes automatically`.
+- **Not supported yet:** MCP resources and prompts (tools only).
