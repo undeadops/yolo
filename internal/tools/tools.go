@@ -33,6 +33,7 @@ func (w *Workspace) All() []fantasy.AgentTool {
 		fantasy.NewParallelAgentTool("read_file", "Read a text file. Optional offset/limit select lines (1-based).", w.readFile),
 		fantasy.NewAgentTool("write_file", "Create or overwrite a file with the given content.", w.writeFile),
 		fantasy.NewAgentTool("edit_file", "Replace one exact occurrence of old_string with new_string in a file.", w.editFile),
+		fantasy.NewParallelAgentTool("list_dir", "List the entries of one directory; subdirectories end with /. Use this to see a project's layout.", w.listDir),
 		fantasy.NewParallelAgentTool("glob", "List files matching a glob such as *.go or internal/**/*.go.", w.glob),
 		fantasy.NewParallelAgentTool("grep", "Search file contents with a regular expression.", w.grep),
 		fantasy.NewAgentTool("bash", "Run a shell command in the workspace root.", w.bash),

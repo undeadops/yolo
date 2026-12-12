@@ -218,3 +218,28 @@ func TestMaxOutputOverride(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestListDir(t *testing.T) {
+	w := newWS(t, true)
+	put(t, w, "main.go", "")
+	put(t, w, "internal/a/b.go", "")
+	put(t, w, ".git/config", "")
+	ctx := context.Background()
+
+	resp, err := w.listDir(ctx, listInput{}, fantasy.ToolCall{})
+	if got := text(t, resp, err); got != "internal/\nmain.go" {
+		t.Fatalf("root = %q", got)
+	}
+	resp, err = w.listDir(ctx, listInput{Path: "internal"}, fantasy.ToolCall{})
+	if got := text(t, resp, err); got != "a/" {
+		t.Fatalf("internal = %q", got)
+	}
+	resp, err = w.listDir(ctx, listInput{Path: "/etc"}, fantasy.ToolCall{})
+	if text(t, resp, err); !resp.IsError {
+		t.Fatal("outside the roots must fail")
+	}
+	resp, err = w.listDir(ctx, listInput{Path: "missing"}, fantasy.ToolCall{})
+	if text(t, resp, err); !resp.IsError {
+		t.Fatal("missing directory must fail")
+	}
+}

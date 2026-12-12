@@ -21,7 +21,8 @@ var toolAliases = map[string]string{
 	"write": "write_file", "writefile": "write_file", "createfile": "write_file",
 	"edit": "edit_file", "editfile": "edit_file", "strreplace": "edit_file", "replace": "edit_file", "strreplaceeditor": "edit_file",
 	"shell": "bash", "sh": "bash", "run": "bash", "exec": "bash", "execute": "bash", "runcommand": "bash", "terminal": "bash",
-	"find": "glob", "findfiles": "glob", "listfiles": "glob",
+	"find": "glob", "findfiles": "glob",
+	"ls": "list_dir", "listdir": "list_dir", "listdirectory": "list_dir", "listfiles": "list_dir", "readdir": "list_dir",
 	"search": "grep", "rg": "grep", "ripgrep": "grep", "searchfiles": "grep",
 }
 
