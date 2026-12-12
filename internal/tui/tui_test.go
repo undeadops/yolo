@@ -215,25 +215,119 @@ func TestModelLinesSortedAndFilterable(t *testing.T) {
 	cfg := m.eng.Config
 	cfg.Provider["claude"] = config.Provider{Type: config.TypeAnthropic,
 		Models: map[string]config.Model{"zeta": {}, "alpha": {}}}
+	cfg.Provider["empty"] = config.Provider{Type: config.TypeAnthropic}
 
-	all := strings.Join(modelLines(context.Background(), cfg, ""), ",")
-	if all != "claude/alpha,claude/zeta,fake/b-model,fake/a-model" {
-		t.Fatalf("all = %s", all)
+	all, problems := modelLines(context.Background(), cfg, "")
+	if strings.Join(all, ",") != "claude/alpha,claude/zeta,fake/b-model,fake/a-model" {
+		t.Fatalf("all = %v", all)
 	}
-	only := strings.Join(modelLines(context.Background(), cfg, "claude"), ",")
-	if only != "claude/alpha,claude/zeta" {
-		t.Fatalf("only = %s", only)
+	if len(problems) != 1 || !strings.HasPrefix(problems[0], "empty:") {
+		t.Fatalf("problems = %v", problems)
+	}
+	only, _ := modelLines(context.Background(), cfg, "claude")
+	if strings.Join(only, ",") != "claude/alpha,claude/zeta" {
+		t.Fatalf("only = %v", only)
 	}
 }
 
-func TestModelCommandWithBareProviderListsItsModels(t *testing.T) {
-	m, _ := newModel(t)
-	cmd := m.command("/model fake")
-	if cmd == nil {
-		t.Fatal("a bare provider name should list that provider's models")
+// openPicker runs /model and delivers the model list the way Bubble Tea would.
+func openPicker(t *testing.T, m *Model, arg string) {
+	t.Helper()
+	cmd := m.command("/model " + arg)
+	if cmd == nil || m.picker == nil {
+		t.Fatal("/model should open the picker and load models")
 	}
-	msg := cmd().(modelsMsg)
-	if len(msg.lines) != 2 || msg.lines[0] != "fake/b-model" {
-		t.Fatalf("lines = %v", msg.lines)
+	m.Update(cmd())
+}
+
+func typeText(m *Model, s string) {
+	for _, r := range s {
+		m.Update(tea.KeyPressMsg(tea.Key{Code: r, Text: string(r)}))
+	}
+}
+
+func TestPickerSelectsWithKeys(t *testing.T) {
+	m, _ := newModel(t)
+	openPicker(t, m, "")
+	if m.picker.loading || len(m.picker.visible()) != 2 {
+		t.Fatalf("picker = %+v", m.picker)
+	}
+	if view := m.View().Content; !strings.Contains(view, "Select a model") || !strings.Contains(view, "fake/b-model") {
+		t.Fatalf("view should show the picker:\n%s", view)
+	}
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m.Update(press("enter"))
+	if m.picker != nil || m.modelRef != "fake/a-model" {
+		t.Fatalf("picker=%v modelRef=%q", m.picker, m.modelRef)
+	}
+	if strings.Contains(m.View().Content, "Select a model") {
+		t.Fatal("picker should be closed")
+	}
+}
+
+func TestPickerFiltersAndMarksCurrent(t *testing.T) {
+	m, _ := newModel(t)
+	m.modelRef = "fake/a-model"
+	openPicker(t, m, "")
+	if m.picker.cursor != 1 {
+		t.Fatalf("cursor should start on the current model, got %d", m.picker.cursor)
+	}
+	if !strings.Contains(m.picker.view(80, 10), "● fake/a-model") {
+		t.Fatal("current model should be marked")
+	}
+	typeText(m, "b-mo")
+	if got := m.picker.visible(); len(got) != 1 || got[0] != "fake/b-model" {
+		t.Fatalf("filter result = %v", got)
+	}
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+	if len(m.picker.visible()) != 2 {
+		t.Fatalf("backspace should widen the filter, got %v", m.picker.visible())
+	}
+}
+
+func TestPickerEscCancelsAndEmptyEnterIsIgnored(t *testing.T) {
+	m, _ := newModel(t)
+	openPicker(t, m, "")
+	typeText(m, "nothing-matches")
+	m.Update(press("enter"))
+	if m.picker == nil || m.modelRef != "fake/m" {
+		t.Fatal("enter with no match must keep the picker open and the model unchanged")
+	}
+	if !strings.Contains(m.View().Content, "no models match") {
+		t.Fatal("should say nothing matches")
+	}
+	m.Update(press("esc"))
+	if m.picker != nil || m.modelRef != "fake/m" {
+		t.Fatal("esc should close without changing the model")
+	}
+}
+
+func TestPickerForBareProviderAndKeysDontReachInput(t *testing.T) {
+	m, _ := newModel(t)
+	openPicker(t, m, "fake")
+	typeText(m, "zz")
+	if m.input.Value() != "" {
+		t.Fatalf("typing in the picker leaked into the input: %q", m.input.Value())
+	}
+	m.Update(press("esc"))
+	m.command("/model fake/other")
+	if m.picker != nil || m.modelRef != "fake/other" {
+		t.Fatal("a full provider/model still sets directly")
+	}
+}
+
+func TestPickerShowsProviderProblems(t *testing.T) {
+	m, _ := newModel(t)
+	m.eng.Config.Provider["broken"] = config.Provider{Type: config.TypeOpenAICompat,
+		Options: config.Options{BaseURL: "http://127.0.0.1:1"}}
+	openPicker(t, m, "")
+	if len(m.picker.problems) != 1 || !strings.Contains(m.View().Content, "broken:") {
+		t.Fatalf("problems = %v", m.picker.problems)
+	}
+	if len(m.picker.visible()) != 2 {
+		t.Fatal("a broken provider must not hide the working ones")
 	}
 }

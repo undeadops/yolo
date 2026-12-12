@@ -30,8 +30,7 @@ type (
 		err       error
 	}
 	modelsMsg struct {
-		lines []string
-		err   error
+		models, problems []string
 	}
 )
 
@@ -50,6 +49,7 @@ type Model struct {
 	ready   bool
 	cancel  context.CancelFunc
 	pending *approvalMsg
+	picker  *picker
 }
 
 // Run starts the TUI and blocks until it exits.
@@ -110,12 +110,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case approvalMsg:
 		m.pending = &msg
 	case modelsMsg:
-		if msg.err != nil {
-			m.blocks = append(m.blocks, block{kind: blockError, text: msg.err.Error()})
-		} else {
-			m.notice(strings.Join(msg.lines, "\n"))
+		if m.picker != nil {
+			m.picker.load(msg.models, msg.problems)
 		}
-		m.refresh()
 	case doneMsg:
 		m.cancel = nil
 		m.pending = nil
@@ -135,6 +132,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.picker != nil {
+		m.handlePickerKey(msg)
+		return m, nil
+	}
 	if m.pending != nil {
 		return m, m.answerApproval(msg.String())
 	}
@@ -160,6 +161,29 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+func (m *Model) handlePickerKey(msg tea.KeyPressMsg) {
+	switch k := msg.String(); k {
+	case "esc", "ctrl+c":
+		m.picker = nil
+	case "enter":
+		if ref, ok := m.picker.selected(); ok {
+			m.modelRef = ref
+			m.notice("model set to " + ref)
+			m.picker = nil
+		}
+	case "up", "ctrl+p", "shift+tab":
+		m.picker.move(-1)
+	case "down", "ctrl+n", "tab":
+		m.picker.move(1)
+	case "backspace":
+		m.picker.backspace()
+	default:
+		if text := tea.Key(msg).Text; text != "" {
+			m.picker.typeText(text)
+		}
+	}
 }
 
 func (m *Model) answerApproval(k string) tea.Cmd {
@@ -235,17 +259,15 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider/model]  /sessions  /resume <id>  /new  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll")
 	}
 	return nil
 }
 
 func (m *Model) modelCommand(arg string) tea.Cmd {
-	if arg == "" {
-		return listModels(m.eng.Config, "")
-	}
-	if _, isProvider := m.eng.Config.Provider[arg]; isProvider {
+	if _, isProvider := m.eng.Config.Provider[arg]; arg == "" || isProvider {
+		m.picker = newPicker(m.modelRef)
 		return listModels(m.eng.Config, arg)
 	}
 	providerID, _, err := config.ParseModelRef(arg)
@@ -266,14 +288,16 @@ func (m *Model) modelCommand(arg string) tea.Cmd {
 }
 
 // listModels asks each provider what it offers (or just only, when set).
-// Anthropic entries come from config.
 func listModels(cfg *config.Config, only string) tea.Cmd {
 	return func() tea.Msg {
-		return modelsMsg{lines: modelLines(context.Background(), cfg, only)}
+		models, problems := modelLines(context.Background(), cfg, only)
+		return modelsMsg{models: models, problems: problems}
 	}
 }
 
-func modelLines(ctx context.Context, cfg *config.Config, only string) []string {
+// modelLines returns provider/model references in sorted order, plus one line
+// per provider that could not be queried. Anthropic entries come from config.
+func modelLines(ctx context.Context, cfg *config.Config, only string) (models, problems []string) {
 	ids := make([]string, 0, len(cfg.Provider))
 	for id := range cfg.Provider {
 		if only == "" || id == only {
@@ -282,7 +306,6 @@ func modelLines(ctx context.Context, cfg *config.Config, only string) []string {
 	}
 	sort.Strings(ids)
 
-	var lines []string
 	for _, id := range ids {
 		p := cfg.Provider[id]
 		if p.Type != config.TypeOpenAICompat {
@@ -291,24 +314,24 @@ func modelLines(ctx context.Context, cfg *config.Config, only string) []string {
 				names = append(names, name)
 			}
 			sort.Strings(names)
-			if len(names) == 0 {
-				lines = append(lines, id+"/<model id>")
-			}
 			for _, name := range names {
-				lines = append(lines, id+"/"+name)
+				models = append(models, id+"/"+name)
+			}
+			if len(names) == 0 {
+				problems = append(problems, id+": no models listed in config; use /model "+id+"/<model id>")
 			}
 			continue
 		}
 		found, err := provider.DiscoverModels(ctx, p)
 		if err != nil {
-			lines = append(lines, fmt.Sprintf("%s: %v", id, err))
+			problems = append(problems, fmt.Sprintf("%s: %v", id, err))
 			continue
 		}
 		for _, name := range found {
-			lines = append(lines, id+"/"+name)
+			models = append(models, id+"/"+name)
 		}
 	}
-	return lines
+	return models, problems
 }
 
 func (m *Model) listSessions() {
@@ -382,14 +405,20 @@ func (m *Model) View() tea.View {
 		model = "no model (/model)"
 	}
 	header := headerStyle.Render("yolo") + "  " + model + "  [" + session + "]"
+	body := m.vp.View()
+	if m.picker != nil {
+		body = m.picker.view(m.width, m.vp.Height())
+	}
 	var v tea.View
 	v.AltScreen = true
-	v.SetContent(strings.Join([]string{header, m.vp.View(), m.statusLine(), m.input.View()}, "\n"))
+	v.SetContent(strings.Join([]string{header, body, m.statusLine(), m.input.View()}, "\n"))
 	return v
 }
 
 func (m *Model) statusLine() string {
 	switch {
+	case m.picker != nil:
+		return toolStyle.Render("choosing a model")
 	case m.pending != nil:
 		return noticeStyle.Render(fmt.Sprintf("allow %s? %s   [y]es [n]o [a]lways", m.pending.action, oneLine(m.pending.detail)))
 	case m.busy():
