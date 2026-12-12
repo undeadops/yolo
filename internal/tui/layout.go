@@ -90,6 +90,12 @@ func (m *Model) promptBox(width int) string {
 		info += onPanel(colDim).Render("no model: type /model")
 	} else {
 		info += onPanel(colText).Render(model) + onPanel(colDim).Render(" "+providerName)
+		switch {
+		case m.vision.known && m.vision.supported:
+			info += onPanel(colDim).Render(" · vision")
+		case m.vision.known:
+			info += onPanel(colDim).Render(" · text only")
+		}
 	}
 	return bar(strings.Join([]string{"", m.input.View(), info, ""}, "\n"), width, colAccent)
 }

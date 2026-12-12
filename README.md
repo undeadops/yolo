@@ -163,8 +163,11 @@ side or 4.5 MB are scaled down first, and TIFF/BMP are converted to PNG; at most
 6 per message.
 
 yolo asks the server whether a model sees images (`model_type: vlm` and
-similar). A text-only model refuses with a message instead of failing, and a
-session's earlier images are replaced by a note when you switch to one. If a
+similar) when the model is selected (at startup, with `/model` or the picker,
+and on resume), and remembers the answer until another model is selected. The
+prompt box shows `· vision` or `· text only` next to the model. A text-only
+model refuses an attachment with a message instead of failing, and a session's
+earlier images are replaced by a note when you switch to one. If a
 server does not say, the image is tried; override with
 `"models": {"my-model": {"vision": true}}`. Images are stored as `0600` files in
 `~/.local/share/yolo/images/` next to the session database, so sessions keep

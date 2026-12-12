@@ -493,7 +493,7 @@ func TestContextWindowPrecedence(t *testing.T) {
 	}
 	updated := make(chan struct{}, 4)
 	eng.Models = provider.NewCatalog()
-	eng.Models.OnUpdate = func() { updated <- struct{}{} }
+	eng.Models.SetOnUpdate(func() { updated <- struct{}{} })
 
 	if n := eng.ContextWindow("fake/m"); n != 0 {
 		t.Fatalf("unknown until the server answers, got %d", n)
