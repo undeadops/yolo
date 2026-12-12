@@ -32,7 +32,7 @@ yolo -yes "run the tests and fix failures"   # skip approval prompts
 
 ## Tools
 
-`read_file`, `glob`, `grep` run freely. `write_file`, `edit_file` and `bash`
+`read_file`, `list_dir`, `glob`, `grep` run freely. `write_file`, `edit_file` and `bash`
 ask first (`y`, `n`, or `a` to allow that tool for the session); `-yes` skips
 the prompts. File tools stay inside the directory yolo was started in plus any
 `workspace.roots` from config (absolute paths or `~/...`). `glob` and `grep`

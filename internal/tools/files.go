@@ -109,3 +109,36 @@ func (w *Workspace) editFile(ctx context.Context, in editInput, _ fantasy.ToolCa
 	}
 	return fantasy.NewTextResponse("edited " + in.Path), nil
 }
+
+type listInput struct {
+	Path string `json:"path,omitempty" description:"Directory to list. Defaults to the workspace root."`
+}
+
+func (w *Workspace) listDir(_ context.Context, in listInput, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+	path := w.Root
+	if in.Path != "" {
+		var err error
+		if path, err = w.resolve(in.Path); err != nil {
+			return fantasy.NewTextErrorResponse(err.Error()), nil
+		}
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fantasy.NewTextErrorResponse(err.Error()), nil
+	}
+	var names []string
+	for _, e := range entries {
+		if alwaysSkip[e.Name()] {
+			continue
+		}
+		name := e.Name()
+		if e.IsDir() {
+			name += "/"
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return fantasy.NewTextResponse("empty directory"), nil
+	}
+	return fantasy.NewTextResponse(w.truncate(strings.Join(names, "\n"))), nil
+}
