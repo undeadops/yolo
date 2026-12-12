@@ -22,6 +22,7 @@ import (
 type (
 	textMsg   string
 	toolMsg   struct{ name, input string }
+	noticeMsg string
 	switchMsg struct{ from, to string }
 	doneMsg   struct {
 		sessionID string
@@ -101,6 +102,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toolMsg:
 		m.blocks = append(m.blocks, block{kind: blockTool, text: toolLine(msg.name, msg.input)})
 		m.refresh()
+	case noticeMsg:
+		m.notice(string(msg))
 	case switchMsg:
 		m.notice(fmt.Sprintf("model %s -> %s", msg.from, msg.to))
 	case approvalMsg:
@@ -196,6 +199,7 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	send := m.send
 	return func() tea.Msg {
 		res, err := m.eng.Run(ctx, turn, engine.Events{
+			Notice:      func(t string) { send(noticeMsg(t)) },
 			Text:        func(d string) { send(textMsg(d)) },
 			ToolCall:    func(n, in string) { send(toolMsg{n, in}) },
 			ModelSwitch: func(f, t string) { send(switchMsg{f, t}) },

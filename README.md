@@ -54,3 +54,20 @@ and shell approvals appear in the status line: `y`, `n`, or `a` for always.
 
 Slash commands: `/model [provider/model]` (no argument lists what each
 provider offers), `/sessions`, `/resume <id>`, `/new`, `/quit`.
+
+## Small local models
+
+- **Tool-call repair:** broken or double-encoded JSON arguments, near-miss tool
+  names (`readFile`, `shell`, `cat`) and parameter names (`file_path`, `cmd`),
+  and numbers sent as strings are fixed before the tool runs. Anything it
+  cannot fix goes back to the model as an error so it can retry.
+- **Step limit:** a turn stops after 50 tool rounds (a model stuck in a loop)
+  and says so.
+- **Per-model hints** in `provider.<id>.models.<model id>`:
+
+```json
+"models": { "org/qwen3-coder": { "contextTokens": 32768, "toolOutputBytes": 8000, "maxSteps": 20 } }
+```
+
+  `contextTokens` drops the oldest turns from what is sent (stored history is
+  untouched) and tells you when it did. `toolOutputBytes` caps each tool result.

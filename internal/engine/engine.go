@@ -11,9 +11,18 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/local"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
+)
+
+const (
+	defaultMaxSteps = 50
+	// requestOverhead leaves room for the system prompt, tool schemas and reply.
+	requestOverhead = 3000
+	// contextFill is the share of the window history may use.
+	contextFillPercent = 75
 )
 
 const systemPrompt = "You are a terse coding assistant. Work inside the current directory using your tools."
@@ -26,6 +35,7 @@ type Engine struct {
 
 // Events are optional callbacks fired while a turn runs.
 type Events struct {
+	Notice      func(text string)
 	Text        func(delta string)
 	ToolCall    func(name, input string)
 	ModelSwitch func(from, to string)
@@ -64,9 +74,19 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	hints := e.Config.ModelHints(providerID, modelID)
+	history = fitHistory(history, t.Prompt, hints, ev)
+	maxSteps := hints.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = defaultMaxSteps
+	}
+	ws := *e.Workspace
+	ws.MaxOutput = hints.ToolOutputBytes
 	agent := fantasy.NewAgent(model,
 		fantasy.WithSystemPrompt(systemPrompt),
-		fantasy.WithTools(e.Workspace.All()...),
+		fantasy.WithTools(ws.All()...),
+		fantasy.WithRepairToolCall(local.RepairToolCall),
+		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
 	)
 	result, err := agent.Stream(ctx, fantasy.AgentStreamCall{
 		Prompt:   t.Prompt,
@@ -87,7 +107,37 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if err != nil {
 		return Result{SessionID: t.SessionID}, err
 	}
+	if len(result.Steps) >= maxSteps && endedOnToolCalls(result) {
+		notify(ev, fmt.Sprintf("stopped after %d steps; send another message to continue", maxSteps))
+	}
 	return e.save(t, result)
+}
+
+// fitHistory drops old turns when the model's context window is known and the
+// history would not fit. Stored history is untouched.
+func fitHistory(history []fantasy.Message, prompt string, hints config.Model, ev Events) []fantasy.Message {
+	if hints.ContextTokens <= 0 {
+		return history
+	}
+	budget := hints.ContextTokens*contextFillPercent/100 - requestOverhead - len(prompt)/4
+	kept, dropped := local.TrimHistory(history, max(budget, 0))
+	if dropped > 0 {
+		notify(ev, fmt.Sprintf("context window is small: left out the %d oldest messages", dropped))
+	}
+	return kept
+}
+
+func endedOnToolCalls(result *fantasy.AgentResult) bool {
+	if len(result.Steps) == 0 {
+		return false
+	}
+	return len(result.Steps[len(result.Steps)-1].Response.Content.ToolCalls()) > 0
+}
+
+func notify(ev Events, text string) {
+	if ev.Notice != nil {
+		ev.Notice(text)
+	}
 }
 
 func (e *Engine) loadHistory(t Turn, ev Events) ([]fantasy.Message, error) {
@@ -138,6 +188,7 @@ func FindSession(store *session.Store, id string, latest bool, cwd string) (sess
 // PrintEvents streams text to out and reports tool calls and model switches on status.
 func PrintEvents(out, status io.Writer) Events {
 	return Events{
+		Notice:   func(text string) { fmt.Fprintf(status, "[note] %s\n", text) },
 		Text:     func(d string) { io.WriteString(out, d) },
 		ToolCall: func(name, input string) { fmt.Fprintf(status, "\n[tool] %s %s\n", name, input) },
 		ModelSwitch: func(from, to string) {

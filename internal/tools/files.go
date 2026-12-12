@@ -29,7 +29,7 @@ func (w *Workspace) readFile(_ context.Context, in readInput, _ fantasy.ToolCall
 	if in.Offset > 0 || in.Limit > 0 {
 		text = sliceLines(text, in.Offset, in.Limit)
 	}
-	return fantasy.NewTextResponse(truncate(text)), nil
+	return fantasy.NewTextResponse(w.truncate(text)), nil
 }
 
 func sliceLines(text string, offset, limit int) string {
