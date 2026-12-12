@@ -6,8 +6,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/undeadops/yolo/internal/tools"
 )
 
 // AllowAll approves everything (the -yes flag).
@@ -47,4 +50,32 @@ func (p *Prompter) Approve(_ context.Context, action, detail string) (bool, erro
 		return true, nil
 	}
 	return false, nil
+}
+
+// Ask puts a question on the terminal. The reply is a number to pick an
+// option, any other text as a typed answer, or nothing to skip.
+func (p *Prompter) Ask(_ context.Context, question string, options []string) (tools.Answer, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fmt.Fprintf(p.out, "\n? %s\n", question)
+	for i, o := range options {
+		fmt.Fprintf(p.out, "  %d) %s\n", i+1, o)
+	}
+	if len(options) > 0 {
+		fmt.Fprint(p.out, "Answer (a number, or type your own; empty to skip): ")
+	} else {
+		fmt.Fprint(p.out, "Answer (empty to skip): ")
+	}
+	line, err := p.in.ReadString('\n')
+	reply := strings.TrimSpace(line)
+	if err != nil && reply == "" {
+		return tools.Answer{Dismissed: true}, nil
+	}
+	if reply == "" {
+		return tools.Answer{Dismissed: true}, nil
+	}
+	if n, convErr := strconv.Atoi(reply); convErr == nil && n >= 1 && n <= len(options) {
+		return tools.Answer{Text: options[n-1]}, nil
+	}
+	return tools.Answer{Text: reply}, nil
 }

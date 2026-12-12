@@ -25,7 +25,10 @@ type Workspace struct {
 	Root       string
 	ExtraRoots []string
 	Approver   Approver
-	MaxOutput  int // bytes per tool result; 0 means DefaultMaxOutput
+	// Asker lets the model question the user. Leave it nil when nobody is
+	// there to answer (piped input), and the ask_user tool is not offered.
+	Asker     Asker
+	MaxOutput int // bytes per tool result; 0 means DefaultMaxOutput
 	// Seen records files the model has read or written, so write_file can
 	// refuse to overwrite one it has never looked at. Share one value across
 	// turns; nil means nothing counts as seen.
@@ -60,7 +63,7 @@ func (s *SeenFiles) has(path string) bool {
 
 // All returns every tool bound to the workspace.
 func (w *Workspace) All() []fantasy.AgentTool {
-	return []fantasy.AgentTool{
+	all := []fantasy.AgentTool{
 		fantasy.NewParallelAgentTool("read_file", "Read a text file. Optional offset/limit select lines (1-based).", w.readFile),
 		fantasy.NewAgentTool("write_file", "Create or overwrite a file with the given content.", w.writeFile),
 		fantasy.NewAgentTool("edit_file", "Replace one exact occurrence of old_string with new_string in a file.", w.editFile),
@@ -69,6 +72,12 @@ func (w *Workspace) All() []fantasy.AgentTool {
 		fantasy.NewParallelAgentTool("grep", "Search file contents with a regular expression.", w.grep),
 		fantasy.NewAgentTool("bash", "Run a shell command in the workspace root.", w.bash),
 	}
+	if w.Asker != nil {
+		all = append(all, fantasy.NewAgentTool("ask_user",
+			"Ask the user a question and wait for the answer. Use it when you need a decision or missing information that your other tools cannot find; ask one question at a time and offer short options when you can.",
+			w.askUser))
+	}
+	return all
 }
 
 // resolve returns an absolute path for p, rejecting anything outside every root.

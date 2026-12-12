@@ -236,6 +236,9 @@ func SystemPrompt(ws *tools.Workspace, now time.Time, standing string) string {
 	b.WriteString("- Match the surrounding comment density: where the code has none, add none. Comment only behavior that is not obvious from the code.\n")
 	b.WriteString("- Treat unfamiliar files and changes as the user's work in progress. Investigate (read the file, check git status or diff) before deleting or overwriting them.\n")
 	b.WriteString("- Instructions from the user or the project take precedence over these defaults.")
+	if ws.Asker != nil {
+		b.WriteString("\n\nWhen you need a decision or information only the user has, call ask_user with one clear question, and short options when the likely answers are known, instead of guessing. Do not ask about anything your tools can find out.")
+	}
 	if standing != "" {
 		b.WriteString("\n\n" + standing)
 	}

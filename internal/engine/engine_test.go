@@ -373,3 +373,62 @@ func TestMCPToolsReachTheModelAndRun(t *testing.T) {
 		t.Fatalf("tool result did not reach the model: %v", bodies)
 	}
 }
+
+type fixedAsker struct{ asked []string }
+
+func (a *fixedAsker) Ask(_ context.Context, q string, options []string) (tools.Answer, error) {
+	a.asked = append(a.asked, q+" | "+strings.Join(options, ","))
+	return tools.Answer{Text: "Forged"}, nil
+}
+
+func TestAskUserRoundTrip(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.Header().Set("Content-Type", "text/event-stream")
+		if strings.Contains(string(b), "The user answered: Forged") {
+			chunk(w, `{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"forged it is"},"finish_reason":"stop"}]}`)
+		} else {
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"ask_user","arguments":"{\"question\":\"Which wedge?\",\"options\":[\"Tour\",\"Forged\"]}"}}]}}]}`)
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+		}
+		chunk(w, "[DONE]")
+	}))
+	defer srv.Close()
+
+	eng := newEngine(t, srv.URL, config.Model{})
+	asker := &fixedAsker{}
+	eng.Workspace.Asker = asker
+	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "help me pick"}, Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(bodies[0], `"name":"ask_user"`) || !strings.Contains(bodies[0], "call ask_user") {
+		t.Fatalf("ask_user and its guidance should reach the model: %s", bodies[0])
+	}
+	if len(asker.asked) != 1 || asker.asked[0] != "Which wedge? | Tour,Forged" {
+		t.Fatalf("asked = %v", asker.asked)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("answer did not go back to the model: %d requests", len(bodies))
+	}
+}
+
+func TestNoAskUserWithoutAsker(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		chunk(w, "[DONE]")
+	}))
+	defer srv.Close()
+	eng := newEngine(t, srv.URL, config.Model{})
+	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "hi"}, Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "ask_user") {
+		t.Fatalf("nobody to ask, so the tool must not be offered: %s", body)
+	}
+}

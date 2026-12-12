@@ -16,6 +16,7 @@ const (
 	blockTool
 	blockNotice
 	blockError
+	blockQuestion // a question the model asked and the user's answer
 )
 
 type block struct {
@@ -55,6 +56,8 @@ func render(blocks []block, o renderOpts) string {
 			parts = append(parts, wrap.Render(warnStyle.Render("◈ "+b.text)))
 		case blockError:
 			parts = append(parts, bar("error: "+b.text, o.width, colError))
+		case blockQuestion:
+			parts = append(parts, bar(b.text, o.width, colWarn))
 		}
 	}
 	return strings.Join(parts, "\n\n")
