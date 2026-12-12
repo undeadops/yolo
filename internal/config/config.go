@@ -39,8 +39,21 @@ type Options struct {
 	APIKey  string `json:"apiKey"`
 }
 
-// Model is a placeholder for per-model hints (context size, tool-call quirks).
-type Model struct{}
+// Model holds optional per-model hints. Zero values mean "use the default".
+type Model struct {
+	// ContextTokens is the model's context window. When set, old turns are
+	// dropped from what is sent so the request fits.
+	ContextTokens int `json:"contextTokens"`
+	// ToolOutputBytes caps each tool result sent to the model.
+	ToolOutputBytes int `json:"toolOutputBytes"`
+	// MaxSteps caps tool-call rounds in one turn (default 50).
+	MaxSteps int `json:"maxSteps"`
+}
+
+// ModelHints returns the hints for provider/model, or zero hints.
+func (c *Config) ModelHints(providerID, modelID string) Model {
+	return c.Provider[providerID].Models[modelID]
+}
 
 // DefaultPath returns ~/.config/yolo/yolo.json.
 func DefaultPath() (string, error) {

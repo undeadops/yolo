@@ -29,7 +29,7 @@ func (w *Workspace) bash(ctx context.Context, in bashInput, _ fantasy.ToolCall) 
 	cmd := exec.CommandContext(runCtx, "sh", "-c", in.Command)
 	cmd.Dir = w.Root
 	out, err := cmd.CombinedOutput()
-	text := truncate(string(out))
+	text := w.truncate(string(out))
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:

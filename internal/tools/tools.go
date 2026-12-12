@@ -10,7 +10,8 @@ import (
 	"charm.land/fantasy"
 )
 
-const maxOutputBytes = 30 * 1024
+// DefaultMaxOutput caps each tool result unless Workspace.MaxOutput is set.
+const DefaultMaxOutput = 30 * 1024
 
 // Approver decides whether a mutating action may run.
 type Approver interface {
@@ -23,6 +24,7 @@ type Workspace struct {
 	Root       string
 	ExtraRoots []string
 	Approver   Approver
+	MaxOutput  int // bytes per tool result; 0 means DefaultMaxOutput
 }
 
 // All returns every tool bound to the workspace.
@@ -75,11 +77,15 @@ func (w *Workspace) approve(ctx context.Context, action, detail string) (bool, e
 	return w.Approver.Approve(ctx, action, detail)
 }
 
-func truncate(s string) string {
-	if len(s) <= maxOutputBytes {
+func (w *Workspace) truncate(s string) string {
+	limit := w.MaxOutput
+	if limit <= 0 {
+		limit = DefaultMaxOutput
+	}
+	if len(s) <= limit {
 		return s
 	}
-	return s[:maxOutputBytes] + "\n[output truncated]"
+	return s[:limit] + "\n[output truncated]"
 }
 
 func denied() fantasy.ToolResponse {

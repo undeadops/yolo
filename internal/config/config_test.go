@@ -80,3 +80,21 @@ func TestExpandRoots(t *testing.T) {
 		t.Fatal("relative root must be rejected")
 	}
 }
+
+func TestModelHints(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{"provider":{"omlx":{"type":"openai-compat","options":{"baseURL":"http://x/v1"},
+		"models":{"org/qwen":{"contextTokens":32768,"toolOutputBytes":8000,"maxSteps":20}}}}}`)
+	t.Chdir(dir)
+	cfg, err := Load(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := cfg.ModelHints("omlx", "org/qwen")
+	if h.ContextTokens != 32768 || h.ToolOutputBytes != 8000 || h.MaxSteps != 20 {
+		t.Fatalf("hints = %+v", h)
+	}
+	if z := cfg.ModelHints("omlx", "other"); z != (Model{}) {
+		t.Fatalf("unknown model should have zero hints, got %+v", z)
+	}
+}

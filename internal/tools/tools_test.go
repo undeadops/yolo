@@ -207,3 +207,14 @@ func TestSearchPathOutsideRootsRejected(t *testing.T) {
 		t.Fatal("expected error for path outside roots")
 	}
 }
+
+func TestMaxOutputOverride(t *testing.T) {
+	w := newWS(t, true)
+	w.MaxOutput = 10
+	put(t, w, "big.txt", strings.Repeat("z", 100))
+	resp, err := w.readFile(context.Background(), readInput{Path: "big.txt"}, fantasy.ToolCall{})
+	got := text(t, resp, err)
+	if !strings.HasPrefix(got, strings.Repeat("z", 10)) || !strings.Contains(got, "[output truncated]") || len(got) > 40 {
+		t.Fatalf("got %q", got)
+	}
+}
