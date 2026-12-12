@@ -10,34 +10,25 @@ import (
 	"charm.land/fantasy"
 
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/permission"
 	"github.com/undeadops/yolo/internal/provider"
+	"github.com/undeadops/yolo/internal/tools"
 )
-
-type readFileInput struct {
-	Path string `json:"path" description:"Path of the file to read."`
-}
-
-func readFile(_ context.Context, in readFileInput, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	data, err := os.ReadFile(in.Path)
-	if err != nil {
-		return fantasy.NewTextErrorResponse(err.Error()), nil
-	}
-	return fantasy.NewTextResponse(string(data)), nil
-}
 
 func main() {
 	configPath := flag.String("config", "", "config file (default ~/.config/yolo/yolo.json)")
 	modelRef := flag.String("model", "", "provider/model (default: config's model)")
 	listModels := flag.Bool("models", false, "list models for the chosen provider and exit")
+	yes := flag.Bool("yes", false, "approve every write and shell command without asking")
 	flag.Parse()
 
-	if err := execute(*configPath, *modelRef, *listModels, flag.Arg(0)); err != nil {
+	if err := execute(*configPath, *modelRef, *listModels, *yes, flag.Arg(0)); err != nil {
 		fmt.Fprintln(os.Stderr, "yolo:", err)
 		os.Exit(1)
 	}
 }
 
-func execute(configPath, modelRef string, listModels bool, prompt string) error {
+func execute(configPath, modelRef string, listModels, yes bool, prompt string) error {
 	if configPath == "" {
 		var err error
 		if configPath, err = config.DefaultPath(); err != nil {
@@ -57,7 +48,16 @@ func execute(configPath, modelRef string, listModels bool, prompt string) error 
 	if prompt == "" {
 		return fmt.Errorf(`usage: yolo [-model provider/model] "prompt"`)
 	}
-	return run(os.Stdout, os.Stderr, cfg, modelRef, prompt)
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	var approver tools.Approver = permission.NewPrompter(os.Stdin, os.Stderr)
+	if yes {
+		approver = permission.AllowAll{}
+	}
+	ws := &tools.Workspace{Root: root, Approver: approver}
+	return run(os.Stdout, os.Stderr, cfg, ws, modelRef, prompt)
 }
 
 func printModels(w io.Writer, cfg *config.Config, modelRef string) error {
@@ -80,7 +80,7 @@ func printModels(w io.Writer, cfg *config.Config, modelRef string) error {
 }
 
 // run streams the model's answer to out and reports tool calls on status.
-func run(out, status io.Writer, cfg *config.Config, modelRef, prompt string) error {
+func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, modelRef, prompt string) error {
 	providerID, modelID, err := config.ParseModelRef(modelRef)
 	if err != nil {
 		return err
@@ -99,8 +99,8 @@ func run(out, status io.Writer, cfg *config.Config, modelRef, prompt string) err
 		return err
 	}
 	agent := fantasy.NewAgent(model,
-		fantasy.WithSystemPrompt("You are a terse coding assistant."),
-		fantasy.WithTools(fantasy.NewAgentTool("read_file", "Read a file from disk.", readFile)),
+		fantasy.WithSystemPrompt("You are a terse coding assistant. Work inside the current directory using your tools."),
+		fantasy.WithTools(ws.All()...),
 	)
 	_, err = agent.Stream(ctx, fantasy.AgentStreamCall{
 		Prompt: prompt,
