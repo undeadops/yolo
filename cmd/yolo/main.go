@@ -2,19 +2,18 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 
-	"charm.land/fantasy"
-
 	"github.com/undeadops/yolo/internal/config"
+	"github.com/undeadops/yolo/internal/engine"
 	"github.com/undeadops/yolo/internal/permission"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
+	"github.com/undeadops/yolo/internal/tui"
 )
 
 type options struct {
@@ -75,8 +74,9 @@ func execute(o options) error {
 	if o.listSess {
 		return printSessions(os.Stdout, store)
 	}
-	if o.prompt == "" {
-		return fmt.Errorf(`usage: yolo [--continue | --resume ID] [-model provider/model] "prompt"`)
+	interactive := o.prompt == ""
+	if interactive && !isTerminal(os.Stdin) {
+		return fmt.Errorf(`no prompt given and stdin is not a terminal; usage: yolo [--continue | --resume ID] [--model provider/model] ["prompt"]`)
 	}
 
 	root, err := os.Getwd()
@@ -87,12 +87,35 @@ func execute(o options) error {
 	if err != nil {
 		return err
 	}
-	var approver tools.Approver = permission.NewPrompter(os.Stdin, os.Stderr)
-	if o.yes {
-		approver = permission.AllowAll{}
+	ws := &tools.Workspace{Root: root, ExtraRoots: extra}
+	if interactive {
+		appr := tui.NewApprover()
+		ws.Approver = appr
+		if o.yes {
+			ws.Approver = permission.AllowAll{}
+		}
+		return runTUI(cfg, ws, store, o, appr)
 	}
-	ws := &tools.Workspace{Root: root, ExtraRoots: extra, Approver: approver}
+	ws.Approver = permission.NewPrompter(os.Stdin, os.Stderr)
+	if o.yes {
+		ws.Approver = permission.AllowAll{}
+	}
 	return run(os.Stdout, os.Stderr, cfg, ws, store, o)
+}
+
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, o options, appr *tui.Approver) error {
+	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
+	if err != nil {
+		return err
+	}
+	modelRef := firstNonEmpty(o.modelRef, prev.Model, cfg.Model)
+	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store}
+	return tui.Run(eng, appr, prev.ID, modelRef)
 }
 
 func firstNonEmpty(values ...string) string {
@@ -134,90 +157,19 @@ func printSessions(w io.Writer, store *session.Store) error {
 	return nil
 }
 
-// findSession returns the session to continue, or a zero Info to start fresh.
-func findSession(store *session.Store, o options, cwd string) (session.Info, error) {
-	switch {
-	case o.sessionID != "":
-		return store.Get(o.sessionID)
-	case o.resume:
-		info, err := store.Latest(cwd)
-		if errors.Is(err, session.ErrNotFound) {
-			return session.Info{}, nil
-		}
-		return info, err
-	}
-	return session.Info{}, nil
-}
-
-// run streams the model's answer to out and reports tool calls on status.
-// History comes from the session; new messages are saved only on success.
+// run answers one prompt, streaming to out and reporting tool calls on status.
 func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *session.Store, o options) error {
-	prev, err := findSession(store, o, ws.Root)
+	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
 	if err != nil {
 		return err
 	}
-	modelRef := firstNonEmpty(o.modelRef, prev.Model, cfg.Model)
-	providerID, modelID, err := config.ParseModelRef(modelRef)
-	if err != nil {
-		return err
+	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store}
+	turn := engine.Turn{
+		SessionID: prev.ID,
+		ModelRef:  firstNonEmpty(o.modelRef, prev.Model, cfg.Model),
+		Prompt:    o.prompt,
 	}
-	pcfg, ok := cfg.Provider[providerID]
-	if !ok {
-		return fmt.Errorf("unknown provider %q", providerID)
-	}
-	p, err := provider.New(pcfg)
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	model, err := p.LanguageModel(ctx, modelID)
-	if err != nil {
-		return err
-	}
-
-	var history []fantasy.Message
-	if prev.ID != "" {
-		if history, err = store.Messages(prev.ID); err != nil {
-			return err
-		}
-		if prev.Model != modelRef {
-			fmt.Fprintf(status, "[model] %s -> %s\n", prev.Model, modelRef)
-		}
-	}
-
-	agent := fantasy.NewAgent(model,
-		fantasy.WithSystemPrompt("You are a terse coding assistant. Work inside the current directory using your tools."),
-		fantasy.WithTools(ws.All()...),
-	)
-	result, err := agent.Stream(ctx, fantasy.AgentStreamCall{
-		Prompt:   o.prompt,
-		Messages: history,
-		OnTextDelta: func(_, text string) error {
-			_, err := io.WriteString(out, text)
-			return err
-		},
-		OnToolCall: func(tc fantasy.ToolCallContent) error {
-			_, err := fmt.Fprintf(status, "\n[tool] %s %s\n", tc.ToolName, tc.Input)
-			return err
-		},
-	})
+	_, err = eng.Run(context.Background(), turn, engine.PrintEvents(out, status))
 	fmt.Fprintln(out)
-	if err != nil {
-		return err
-	}
-	return save(store, prev.ID, modelRef, ws.Root, o.prompt, result)
-}
-
-func save(store *session.Store, id, modelRef, cwd, prompt string, result *fantasy.AgentResult) error {
-	if id == "" {
-		var err error
-		if id, err = store.Create(modelRef, cwd, prompt); err != nil {
-			return err
-		}
-	}
-	msgs := []fantasy.Message{fantasy.NewUserMessage(prompt)}
-	for _, step := range result.Steps {
-		msgs = append(msgs, step.Messages...)
-	}
-	return store.Append(id, modelRef, msgs)
+	return err
 }
