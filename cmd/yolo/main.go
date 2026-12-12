@@ -7,12 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
-	"github.com/undeadops/yolo/internal/instructions"
 	"github.com/undeadops/yolo/internal/permission"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
@@ -206,9 +204,6 @@ func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *
 		return err
 	}
 	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store}
-	if files := eng.Instructions(); len(files) > 0 {
-		fmt.Fprintf(status, "[note] instructions: %s\n", strings.Join(instructions.Paths(files), ", "))
-	}
 	turn := engine.Turn{
 		SessionID: prev.ID,
 		ModelRef:  firstNonEmpty(o.modelRef, prev.Model, cfg.Model),

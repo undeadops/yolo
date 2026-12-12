@@ -127,12 +127,3 @@ func Format(files []File) string {
 	}
 	return b.String()
 }
-
-// Paths lists the files for display.
-func Paths(files []File) []string {
-	out := make([]string, len(files))
-	for i, f := range files {
-		out[i] = f.Path
-	}
-	return out
-}

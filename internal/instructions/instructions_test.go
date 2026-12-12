@@ -66,7 +66,7 @@ func TestSymlinkAndDuplicateContentLoadedOnce(t *testing.T) {
 	}
 	write(t, filepath.Join(home, "p/CLAUDE.md"), "same rules")
 	if files := Load(filepath.Join(home, "p"), home); len(files) != 1 {
-		t.Fatalf("want one copy, got %d: %v", len(files), Paths(files))
+		t.Fatalf("want one copy, got %d: %+v", len(files), files)
 	}
 }
 

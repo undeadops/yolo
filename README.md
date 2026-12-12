@@ -103,5 +103,5 @@ with later (more specific) files winning:
 
 In a directory, `AGENTS.md` is used if present, otherwise `CLAUDE.md`. The same
 file reached by symlink, or identical content, is loaded once. Each file is
-capped at 32 KB. The files in use are listed when yolo starts. `@file` imports
+capped at 32 KB. Loading is silent. `@file` imports
 inside these files are not followed yet.
