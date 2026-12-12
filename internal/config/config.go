@@ -16,8 +16,15 @@ const (
 )
 
 type Config struct {
-	Provider map[string]Provider `json:"provider"`
-	Model    string              `json:"model"`
+	Provider  map[string]Provider `json:"provider"`
+	Model     string              `json:"model"`
+	Workspace Workspace           `json:"workspace"`
+}
+
+// Workspace lists extra directories the file tools may touch besides the
+// directory yolo starts in. Entries may begin with ~/.
+type Workspace struct {
+	Roots []string `json:"roots"`
 }
 
 type Provider struct {
@@ -75,6 +82,7 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	if next.Model != "" {
 		cfg.Model = next.Model
 	}
+	cfg.Workspace.Roots = append(cfg.Workspace.Roots, next.Workspace.Roots...)
 	return nil
 }
 
@@ -109,4 +117,25 @@ func ResolveSecret(value string) string {
 		return os.Getenv(name)
 	}
 	return value
+}
+
+// ExpandRoots returns Workspace.Roots as clean absolute paths.
+func (c *Config) ExpandRoots() ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	for _, r := range c.Workspace.Roots {
+		if r == "~" {
+			r = home
+		} else if rest, ok := strings.CutPrefix(r, "~/"); ok {
+			r = filepath.Join(home, rest)
+		}
+		if !filepath.IsAbs(r) {
+			return nil, fmt.Errorf("workspace root %q must be absolute or start with ~/", r)
+		}
+		roots = append(roots, filepath.Clean(r))
+	}
+	return roots, nil
 }

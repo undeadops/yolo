@@ -64,3 +64,19 @@ func TestResolveSecret(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestExpandRoots(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	cfg := &Config{Workspace: Workspace{Roots: []string{"~/code", "/opt/x/"}}}
+	got, err := cfg.ExpandRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0] != filepath.Join(home, "code") || got[1] != "/opt/x" {
+		t.Fatalf("got %v", got)
+	}
+	bad := &Config{Workspace: Workspace{Roots: []string{"relative/dir"}}}
+	if _, err := bad.ExpandRoots(); err == nil {
+		t.Fatal("relative root must be rejected")
+	}
+}

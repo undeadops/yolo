@@ -11,5 +11,6 @@
       "options": { "apiKey": "env:ANTHROPIC_API_KEY" }
     }
   },
+  "workspace": { "roots": ["~/code"] },
   "model": "omlx/your-model-id"
 }

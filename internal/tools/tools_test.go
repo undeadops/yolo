@@ -149,3 +149,61 @@ func TestBash(t *testing.T) {
 		t.Fatal("expected denial")
 	}
 }
+
+func TestExtraRoots(t *testing.T) {
+	w := newWS(t, true)
+	other := t.TempDir()
+	w.ExtraRoots = []string{other}
+	if _, err := w.resolve(filepath.Join(other, "x.go")); err != nil {
+		t.Fatalf("extra root should be allowed: %v", err)
+	}
+	if _, err := w.resolve(filepath.Join(filepath.Dir(other), "elsewhere")); err == nil {
+		t.Fatal("sibling of extra root must be rejected")
+	}
+}
+
+func TestGlobInExtraRootShowsAbsolutePath(t *testing.T) {
+	w := newWS(t, true)
+	other := t.TempDir()
+	w.ExtraRoots = []string{other}
+	if err := os.WriteFile(filepath.Join(other, "o.go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := w.glob(context.Background(), globInput{Pattern: "*.go", Path: other}, fantasy.ToolCall{})
+	if got := text(t, resp, err); got != filepath.Join(other, "o.go") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSearchHonorsGitignore(t *testing.T) {
+	w := newWS(t, true)
+	put(t, w, ".gitignore", "build/\n*.log\n")
+	put(t, w, "keep.go", "needle")
+	put(t, w, "build/gen.go", "needle")
+	put(t, w, "debug.log", "needle")
+	put(t, w, "node_modules/dep/index.js", "needle")
+	put(t, w, "sub/.gitignore", "local.txt\n")
+	put(t, w, "sub/local.txt", "needle")
+	put(t, w, "sub/ok.txt", "needle")
+
+	resp, err := w.grep(context.Background(), grepInput{Pattern: "needle"}, fantasy.ToolCall{})
+	got := text(t, resp, err)
+	for _, want := range []string{"keep.go:1:needle", "sub/ok.txt:1:needle"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, bad := range []string{"build/", "debug.log", "node_modules", "local.txt"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q should be ignored, got %q", bad, got)
+		}
+	}
+}
+
+func TestSearchPathOutsideRootsRejected(t *testing.T) {
+	w := newWS(t, true)
+	resp, err := w.glob(context.Background(), globInput{Pattern: "*", Path: "/etc"}, fantasy.ToolCall{})
+	if text(t, resp, err); !resp.IsError {
+		t.Fatal("expected error for path outside roots")
+	}
+}
