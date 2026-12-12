@@ -26,4 +26,7 @@ yolo -yes "run the tests and fix failures"   # skip approval prompts
 
 `read_file`, `glob`, `grep` run freely. `write_file`, `edit_file` and `bash`
 ask first (`y`, `n`, or `a` to allow that tool for the session); `-yes` skips
-the prompts. File tools cannot leave the directory yolo was started in.
+the prompts. File tools stay inside the directory yolo was started in plus any
+`workspace.roots` from config (absolute paths or `~/...`). `glob` and `grep`
+take an optional `path`, skip `.git` and `node_modules`, and honor
+`.gitignore` files found while walking down. `bash` is not confined.

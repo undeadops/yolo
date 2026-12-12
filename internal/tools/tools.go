@@ -17,10 +17,12 @@ type Approver interface {
 	Approve(ctx context.Context, action, detail string) (bool, error)
 }
 
-// Workspace confines file tools to a root directory.
+// Workspace confines file tools to Root plus any ExtraRoots. Relative paths
+// resolve against Root, and bash starts there.
 type Workspace struct {
-	Root     string
-	Approver Approver
+	Root       string
+	ExtraRoots []string
+	Approver   Approver
 }
 
 // All returns every tool bound to the workspace.
@@ -35,18 +37,34 @@ func (w *Workspace) All() []fantasy.AgentTool {
 	}
 }
 
-// resolve returns an absolute path for p, rejecting anything outside Root.
+// resolve returns an absolute path for p, rejecting anything outside every root.
 func (w *Workspace) resolve(p string) (string, error) {
 	abs := p
 	if !filepath.IsAbs(p) {
 		abs = filepath.Join(w.Root, p)
 	}
 	abs = filepath.Clean(abs)
-	rel, err := filepath.Rel(w.Root, abs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q is outside the workspace", p)
+	for _, root := range append([]string{w.Root}, w.ExtraRoots...) {
+		if within(root, abs) {
+			return abs, nil
+		}
 	}
-	return abs, nil
+	return "", fmt.Errorf("path %q is outside the allowed roots", p)
+}
+
+func within(root, abs string) bool {
+	rel, err := filepath.Rel(root, abs)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// display shows abs relative to Root when inside it, otherwise as-is.
+func (w *Workspace) display(abs string) string {
+	if within(w.Root, abs) {
+		if rel, err := filepath.Rel(w.Root, abs); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return abs
 }
 
 // approve asks the Approver; a nil Approver denies everything.

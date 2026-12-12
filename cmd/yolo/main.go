@@ -56,7 +56,11 @@ func execute(configPath, modelRef string, listModels, yes bool, prompt string) e
 	if yes {
 		approver = permission.AllowAll{}
 	}
-	ws := &tools.Workspace{Root: root, Approver: approver}
+	extra, err := cfg.ExpandRoots()
+	if err != nil {
+		return err
+	}
+	ws := &tools.Workspace{Root: root, ExtraRoots: extra, Approver: approver}
 	return run(os.Stdout, os.Stderr, cfg, ws, modelRef, prompt)
 }
 
