@@ -66,6 +66,11 @@ func (p *pastes) expand(s string) string {
 	})
 }
 
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
 // forget clears stored pastes once their message is sent.
 func (p *pastes) forget() { p.items = nil }
 
