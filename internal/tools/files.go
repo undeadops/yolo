@@ -80,7 +80,7 @@ func (w *Workspace) writeFile(ctx context.Context, in writeInput, _ fantasy.Tool
 	w.Seen.add(path)
 	note := w.formatted(ctx, path)
 	w.recordAfter(path)
-	return fantasy.NewTextResponse("wrote " + in.Path + note), nil
+	return fantasy.NewTextResponse("wrote " + in.Path + note + w.diagnosed(ctx, path)), nil
 }
 
 type editInput struct {
@@ -123,7 +123,7 @@ func (w *Workspace) editFile(ctx context.Context, in editInput, _ fantasy.ToolCa
 	w.Seen.add(path)
 	note := w.formatted(ctx, path)
 	w.recordAfter(path)
-	return fantasy.NewTextResponse("edited " + in.Path + note), nil
+	return fantasy.NewTextResponse("edited " + in.Path + note + w.diagnosed(ctx, path)), nil
 }
 
 type listInput struct {

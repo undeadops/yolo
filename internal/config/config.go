@@ -25,6 +25,8 @@ type Config struct {
 	Agents    map[string]Agent     `json:"agents"`
 	// Formatter controls the formatters run on files after they are written.
 	Formatter FormatterConfig `json:"formatter"`
+	// LSP controls the language servers that report errors after each edit.
+	LSP LSPConfig `json:"lsp"`
 	// QuietExit turns off the banner shown when the UI closes.
 	QuietExit bool `json:"quietExit"`
 	// HistorySize is how many past inputs the up arrow recalls. Zero means 25,
@@ -163,6 +165,7 @@ func mergeFile(cfg *Config, path string, required bool) error {
 		cfg.Model = next.Model
 	}
 	cfg.Formatter.merge(next.Formatter)
+	cfg.LSP.merge(next.LSP)
 	if next.QuietExit {
 		cfg.QuietExit = true
 	}

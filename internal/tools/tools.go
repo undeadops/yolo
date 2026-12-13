@@ -25,6 +25,13 @@ type Formatter interface {
 	FormatFile(ctx context.Context, path string) string
 }
 
+// Diagnoser reports problems in a file just written, such as compiler errors
+// from a language server. It returns "" when there is nothing to say, and is
+// best-effort: it must never fail a write.
+type Diagnoser interface {
+	Diagnose(ctx context.Context, path string) string
+}
+
 // ChangeRecorder is told about each file change and shell command so a turn can
 // be undone later. It is best-effort and must never fail a tool.
 type ChangeRecorder interface {
@@ -53,6 +60,9 @@ type Workspace struct {
 	// Changes, when set, records what write_file and edit_file change (and that
 	// bash ran) for undo. nil means nothing is recorded.
 	Changes ChangeRecorder
+	// Diagnostics, when set, runs after each write_file and edit_file (after
+	// formatting) and appends what it reports to the tool result.
+	Diagnostics Diagnoser
 }
 
 // SeenFiles is a concurrency-safe set of absolute paths.
@@ -189,4 +199,12 @@ func (w *Workspace) recordAfter(path string) {
 	if w.Changes != nil {
 		w.Changes.After(path)
 	}
+}
+
+// diagnosed returns a note of errors in a file just written, or "".
+func (w *Workspace) diagnosed(ctx context.Context, path string) string {
+	if w.Diagnostics == nil {
+		return ""
+	}
+	return w.Diagnostics.Diagnose(ctx, path)
 }
