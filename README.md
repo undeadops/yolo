@@ -162,9 +162,11 @@ current model is marked; `/model omlx` limits it to one provider;
   cannot fix goes back to the model as an error so it can retry.
 - **Loading indicator:** a local server may load a model on first use, which
   can take minutes. Once a request has gone unanswered for 3 seconds the status
-  line counts the wait (`waiting for the model 12s`), after 10 it adds that the
-  model may still be loading, and one-shot mode prints the same as a note, then
-  says how long the model took.
+  line counts the wait (`waiting for the model 12s`), and one-shot mode prints
+  a note, then says how long the model took. oMLX servers are asked why: the note
+  says whether the model is being loaded (with its size and oMLX's own load-time
+  estimate) or is already loaded and the server is reading the prompt. Other
+  servers get a general "may still be loading" after 10 seconds.
 - **Prompt caching:** requests to Claude mark the system prompt (which covers
   the tools) and the last two messages for Anthropic's prompt cache, so each
   turn reads the earlier conversation at the cached rate instead of paying for

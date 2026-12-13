@@ -75,6 +75,7 @@ type Model struct {
 	dirty     bool      // streamed text is waiting to be drawn on the next tick
 	frame     int       // spinner position
 	waitingAt time.Time // when the model was last asked something and has not yet answered; zero otherwise
+	waitHint  string    // the server's explanation for a slow wait, if it gave one
 	now       func() time.Time
 	ctxTokens int
 }
@@ -187,10 +188,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.blocks = append(m.blocks, block{kind: blockTool, text: toolLine(msg.name, msg.input)})
 		m.dirty = true
 	case waitMsg:
+		m.waitHint = ""
 		if msg {
 			m.waitingAt = m.clock()
 		} else {
 			m.waitingAt = time.Time{}
+		}
+	case waitHintMsg:
+		if !m.waitingAt.IsZero() { // a hint for a wait that is still going
+			m.waitHint = string(msg)
 		}
 	case noticeMsg:
 		m.notice(string(msg))
@@ -250,7 +256,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case doneMsg:
 		m.cancel = nil
-		m.waitingAt = time.Time{}
+		m.waitingAt, m.waitHint = time.Time{}, ""
 		m.question = nil
 		if msg.sessionID != "" {
 			m.sessionID = msg.sessionID
@@ -705,6 +711,7 @@ func (m *Model) startTurn(prompt string, images []fantasy.FilePart) tea.Cmd {
 			ToolCall:    func(n, in string) { send(toolMsg{n, in}) },
 			ModelSwitch: func(f, t string) { send(switchMsg{f, t}) },
 			Waiting:     func(on bool) { send(waitMsg(on)) },
+			WaitHint:    func(h string) { send(waitHintMsg(h)) },
 		})
 		return doneMsg{sessionID: res.SessionID, contextTokens: res.ContextTokens, err: err}
 	}

@@ -20,6 +20,9 @@ const (
 
 type tickMsg struct{}
 
+// waitHintMsg is the server's explanation for a slow wait.
+type waitHintMsg string
+
 // waitMsg says whether the model has been asked and not yet answered.
 type waitMsg bool
 
@@ -162,7 +165,10 @@ func (m *Model) busyText() string {
 		return interrupt
 	}
 	text := fmt.Sprintf("waiting for the model %ds", int(waited.Seconds()))
-	if waited >= waitLoad {
+	switch {
+	case m.waitHint != "":
+		text += " · " + m.waitHint
+	case waited >= waitLoad:
 		text += " · a local model may still be loading"
 	}
 	return warnStyle.Render(text) + "  " + interrupt

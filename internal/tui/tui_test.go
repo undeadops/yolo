@@ -1096,3 +1096,29 @@ func TestStatusLineSaysWhenTheModelIsSlowToAnswer(t *testing.T) {
 		t.Fatalf("a finished turn clears it: %q", got)
 	}
 }
+
+func TestStatusLineShowsTheServersExplanationForASlowWait(t *testing.T) {
+	m, _ := newModel(t)
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	m.cancel = func() {}
+
+	m.Update(waitMsg(true))
+	now = now.Add(4 * time.Second)
+	m.Update(waitHintMsg("the server is loading big (21.6 GB, load takes about 7s)"))
+	if got := plain(m.statusLine(140)); !strings.Contains(got, "waiting for the model 4s · the server is loading big (21.6 GB, load takes about 7s)") || strings.Contains(got, "may still be loading") {
+		t.Fatalf("the server's own words replace the guess: %q", got)
+	}
+
+	m.Update(waitMsg(false))
+	m.Update(waitHintMsg("late")) // arrives after the answer
+	m.Update(waitMsg(true))
+	now = now.Add(12 * time.Second)
+	if got := plain(m.statusLine(140)); strings.Contains(got, "late") || !strings.Contains(got, "may still be loading") {
+		t.Fatalf("a hint for an old wait is dropped, and with none the generic guess shows: %q", got)
+	}
+	m.Update(waitHintMsg("")) // the server had nothing to add
+	if got := plain(m.statusLine(140)); !strings.Contains(got, "may still be loading") {
+		t.Fatalf("an empty hint keeps the guess: %q", got)
+	}
+}
