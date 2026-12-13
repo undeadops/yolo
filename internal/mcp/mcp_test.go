@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,9 @@ import (
 // with YOLO_MCP_HELPER set.
 func TestMain(m *testing.M) {
 	if os.Getenv("YOLO_MCP_HELPER") == "1" {
+		if ms, err := strconv.Atoi(os.Getenv("YOLO_MCP_EXIT_AFTER_MS")); err == nil {
+			go func() { time.Sleep(time.Duration(ms) * time.Millisecond); os.Exit(3) }() // a server that dies
+		}
 		srv := newFakeServer(os.Getenv("YOLO_MCP_GREETING"))
 		if err := srv.Run(context.Background(), &mcpsdk.StdioTransport{}); err != nil {
 			os.Exit(1)
@@ -401,5 +405,31 @@ func TestReloadAppliesTrustChangesWithoutReconnecting(t *testing.T) {
 	call(t, byName(m.Tools(appr, &tools.Workspace{Root: t.TempDir()}))["a_echo"], `{"text":"x"}`)
 	if len(appr.asked) != 1 {
 		t.Fatalf("after the reload the server is trusted: %v", appr.asked)
+	}
+}
+
+func TestStdioServerDyingIsNoticed(t *testing.T) {
+	srv := config.MCPServer{
+		Type:    config.MCPLocal,
+		Command: []string{os.Args[0]},
+		Environment: map[string]string{
+			"YOLO_MCP_HELPER": "1", "YOLO_MCP_EXIT_AFTER_MS": "700",
+		},
+		Trust: true,
+	}
+	m := start(t, map[string]config.MCPServer{"mortal": srv}, Options{})
+	if st := statusOf(m, "mortal"); st.State != StateConnected {
+		t.Fatalf("it should start out connected: %+v", st)
+	}
+	eventually(t, "the dead process to be noticed", func() bool { return statusOf(m, "mortal").State == StateFailed })
+	st := statusOf(m, "mortal")
+	if !strings.Contains(st.Err, "connection lost") || st.Tools != 0 {
+		t.Fatalf("status = %+v", st)
+	}
+	if up, total := m.Counts(); up != 0 || total != 1 {
+		t.Fatalf("counts = %d/%d", up, total)
+	}
+	if len(m.Tools(nil, &tools.Workspace{Root: t.TempDir()})) != 0 {
+		t.Fatal("a dead server must not offer tools")
 	}
 }
