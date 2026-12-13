@@ -63,6 +63,9 @@ type Workspace struct {
 	// Diagnostics, when set, runs after each write_file and edit_file (after
 	// formatting) and appends what it reports to the tool result.
 	Diagnostics Diagnoser
+	// ReadRoots are extra folders read_file and list_dir may look in, such as
+	// the folders of loaded skills. They never allow writing.
+	ReadRoots []string
 }
 
 // SeenFiles is a concurrency-safe set of absolute paths.
@@ -207,4 +210,20 @@ func (w *Workspace) diagnosed(ctx context.Context, path string) string {
 		return ""
 	}
 	return w.Diagnostics.Diagnose(ctx, path)
+}
+
+// resolveRead is resolve for tools that only look: it also accepts absolute
+// paths inside ReadRoots.
+func (w *Workspace) resolveRead(p string) (string, error) {
+	abs, err := w.resolve(p)
+	if err == nil || !filepath.IsAbs(p) {
+		return abs, err
+	}
+	clean := filepath.Clean(p)
+	for _, root := range w.ReadRoots {
+		if within(root, clean) {
+			return clean, nil
+		}
+	}
+	return "", err
 }

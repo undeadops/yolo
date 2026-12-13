@@ -835,6 +835,8 @@ func (m *Model) command(line string) tea.Cmd {
 		m.trustCommand(arg)
 	case "/image":
 		return m.imageCommand(arg)
+	case "/skills":
+		m.skillsList()
 	case "/undo":
 		m.undoCommand(false, arg)
 	case "/redo":
@@ -844,7 +846,11 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /undo  /redo  /consult [model] Q  /agents  /trust [SERVER|clear]  /image PATH  /mcp [reload|NAME]  /quit\n" +
+		if cmd, ok := m.skillCommand(name, arg); ok {
+			return cmd
+		}
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /undo  /redo  /skills  /consult [model] Q  /agents  /trust [SERVER|clear]  /image PATH  /mcp [reload|NAME]  /quit\n" +
+			"/NAME starts a skill (see /skills)\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
 	}
 	return nil

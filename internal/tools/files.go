@@ -17,7 +17,7 @@ type readInput struct {
 }
 
 func (w *Workspace) readFile(_ context.Context, in readInput, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
-	path, err := w.resolve(in.Path)
+	path, err := w.resolveRead(in.Path)
 	if err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
@@ -134,7 +134,7 @@ func (w *Workspace) listDir(_ context.Context, in listInput, _ fantasy.ToolCall)
 	path := w.Root
 	if in.Path != "" {
 		var err error
-		if path, err = w.resolve(in.Path); err != nil {
+		if path, err = w.resolveRead(in.Path); err != nil {
 			return fantasy.NewTextErrorResponse(err.Error()), nil
 		}
 	}

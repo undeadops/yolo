@@ -27,6 +27,8 @@ type Config struct {
 	Formatter FormatterConfig `json:"formatter"`
 	// LSP controls the language servers that report errors after each edit.
 	LSP LSPConfig `json:"lsp"`
+	// Skills controls the saved instructions the model can load on demand.
+	Skills SkillsConfig `json:"skills"`
 	// QuietExit turns off the banner shown when the UI closes.
 	QuietExit bool `json:"quietExit"`
 	// HistorySize is how many past inputs the up arrow recalls. Zero means 25,
@@ -166,6 +168,7 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	}
 	cfg.Formatter.merge(next.Formatter)
 	cfg.LSP.merge(next.LSP)
+	cfg.Skills.merge(next.Skills)
 	if next.QuietExit {
 		cfg.QuietExit = true
 	}
