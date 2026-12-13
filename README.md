@@ -52,33 +52,55 @@ the model to read the file first and then decide or ask.
 
 ## Formatters
 
-After a `write_file` or `edit_file`, yolo reruns the formatters for that file,
-so edits land already formatted. Selection mirrors opencode's built-in
-formatters: an `.editorconfig` found walking up from the file, and a built-in
-map of language (by extension) to command.
+Every file `write_file` and `edit_file` produce goes through a formatter right
+after it is written, so edits land already formatted. This follows
+[opencode's formatters](https://opencode.ai/docs/formatters/), except that they
+are **on by default** here (they only ever run when a formatter applies).
 
-- **EditorConfig:** yolo reads `.editorconfig` in the file's directory and every
-  ancestor, matching on the section header (`*.go`, `*.{rs,go}`) rather than
-  content. It applies `final_newline` (single trailing newline or none),
-  `trim_trailing_whitespace`, and, for sections declaring `indent_style =
-  space`, converts leading tabs to spaces per `indent_size`.
-- **Built-in commands:** when a language has a command, yolo runs it (reading
-  stdin, writing stdout) against the file and writes the reformatted bytes back.
+- **Built-ins**, tried in this order, each only when its tool is installed and
+  the project asks for it: `gofmt`, `mix`, `oxfmt`, `prettier`, `biome`, `zig`,
+  `clang-format`, `ktlint`, `ruff`, `air`, `uv`, `rubocop`, `standardrb`,
+  `htmlbeautifier`, `dart`, `ocamlformat`, `terraform`, `latexindent`, `gleam`,
+  `shfmt`, `nixfmt`, `rustfmt`, `pint`, `ormolu`, `cljfmt`, `dfmt`. Project
+  requirements: `prettier` and `oxfmt` need the dependency in `package.json`
+  (the project's `node_modules/.bin` copy is used first), `biome` needs
+  `biome.json(c)`, `clang-format` a `.clang-format`, `ocamlformat` an
+  `.ocamlformat`, `ruff` a ruff config or mention in `pyproject.toml` /
+  requirements, `uv` a version that can format, `air` the R formatter, `pint`
+  `laravel/pint` in `composer.json`. The extensions each handles are those in
+  opencode's table.
+- **Selection:** the file's final extension, case-sensitively (`.part.md` is not
+  a match for `notes.part.md`). Matching formatters are tried in order and the
+  first that succeeds wins; one that fails is skipped. A failure never fails the
+  write or the edit.
+- **The model is told:** when formatting changed the file, the tool result says
+  so (`wrote a.go (formatted with gofmt; read the file again before editing it
+  further)`), since the bytes on disk are no longer exactly what it wrote.
+- **EditorConfig:** the `.editorconfig` files from the file's directory upwards
+  (nearer files win, `root = true` stops the search) apply
+  `trim_trailing_whitespace` and `insert_final_newline` after any formatter, and
+  `indent_style` / `indent_size` conversion only when no formatter handled the
+  file.
+
+Configure it under `formatter` in the config, in the same shape as opencode:
 
 ```json
-{"go": "gofmt", "typescript": "prettier --stdin-filepath {path}",
- "rust": "cargo fmt --message-format=json-fixable -"}
+{
+  "formatter": {
+    "prettier": { "disabled": true },
+    "deno-markdown": { "command": ["deno", "fmt", "$FILE"], "extensions": [".md"] },
+    "gofmt": { "environment": { "GOFLAGS": "-mod=mod" } }
+  }
+}
 ```
 
-Selection is two-way: if an `.editorconfig` matches, its rules apply and the
-built-in command is skipped; otherwise a language with a command runs it. With
-neither (an extension yolo does not know, or no config), nothing runs — and that
-is fine: formatters are opt-in.
-
-A formatter is best-effort. If the command is not installed or fails, yolo says
-so in the status line (or `-`/a run on stderr) and moves on; it never blocks a
-write or fails the turn. Use `--no-format` to skip it entirely (handy for
-generative edits that should stay verbatim).
+`"formatter": false` turns it all off and `true` resets to the built-ins. An
+entry named after a built-in overrides its `command`, `extensions` or
+`environment` (or `disabled`); a new name needs both `command` and `extensions`.
+Commands are argument arrays, not shell strings; `$FILE` is the file's absolute
+path and the command runs from the working directory, with a 30 second limit.
+Custom formatters run after the built-ins, in the order written. A project's
+`yolo.json` adds to your user config. `--no-format` skips formatting for one run.
 
 ## Sessions
 

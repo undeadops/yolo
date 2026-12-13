@@ -23,6 +23,8 @@ type Config struct {
 	MCP       map[string]MCPServer `json:"mcp"`
 	Compact   Compaction           `json:"compaction"`
 	Agents    map[string]Agent     `json:"agents"`
+	// Formatter controls the formatters run on files after they are written.
+	Formatter FormatterConfig `json:"formatter"`
 	// QuietExit turns off the banner shown when the UI closes.
 	QuietExit bool `json:"quietExit"`
 }
@@ -153,6 +155,7 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	if next.Model != "" {
 		cfg.Model = next.Model
 	}
+	cfg.Formatter.merge(next.Formatter)
 	if next.QuietExit {
 		cfg.QuietExit = true
 	}

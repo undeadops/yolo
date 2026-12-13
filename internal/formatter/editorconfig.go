@@ -7,161 +7,195 @@ import (
 	"strings"
 )
 
-// parseEditorConfig parses an `.editorconfig` document into its tool sections, matching on
-// file-name glob (the section header) rather than content.
-
-type editorConfig struct {
-	tools []tool // in document order; first whose glob matches the file wins.
+// editorConfigRules are the EditorConfig properties yolo applies to a file.
+// Unset means the file's own choice stands.
+type editorConfigRules struct {
+	trimTrailing *bool // trim_trailing_whitespace
+	finalNewline *bool // insert_final_newline
+	indentStyle  string
+	indentSize   int
 }
 
-type tool struct {
-	Glob     string    // section header, e.g. "*.go"; "" matches everything.
-	Match    []matcher // final_newline / trim_trailing_whitespace; a nil field means "any".
-	Indent   string    // "space", "tab" or unset ("").
-	TabWidth int       // indent_size / tab_size in spaces; drives toSpaces.
+type section struct {
+	glob  string
+	props map[string]string
 }
 
-type matcher struct {
-	TrailingSpace *bool // nil: any; true: strip trailing whitespace from each line.
-	LastNL        *bool // nil: any; true: exactly one trailing newline; false: no trailing newline.
-}
-
-// parseEditorConfig splits a document into tool sections. It collects properties under each
-// `[...]` header, recording the first header's glob per section.
-func parseEditorConfig(content string) editorConfig {
-	var cfg editorConfig
-	var cur *tool
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if section, ok := sectionName(line); ok && strings.TrimSpace(section) != "" {
-			// A new tool section: close the previous one, then start collecting its props.
-			if strings.Contains(section, "tools") {
-				if cur != nil {
-					cfg.tools = append(cfg.tools, *cur)
-				}
-				cur = &tool{}
-				continue // a bare section has no file glob; it applies to everything.
-			}
-			if cur == nil {
-				cur = &tool{}
-			}
-			// record this section's file glob (e.g. "*.go" on the first [..] header).
-			if cur.Glob == "" {
-				cur.Glob = section
-			}
-			continue
-		}
-		if cur != nil { // a property line under the current section.
-			key, value := part(line)
-			switch key {
-			case "final_newline":
-				if b, ok := parseBool(value); ok {
-					cur.Match = append(cur.Match, matcher{LastNL: &b})
-				}
-			case "trim_trailing_whitespace":
-				if b, ok := parseBool(value); ok {
-					cur.Match = append(cur.Match, matcher{TrailingSpace: &b})
-				}
-			case "indent_style":
-				cur.Indent = value
-			case "indent_size":
-				if n, err := strconv.Atoi(value); err == nil {
-					cur.TabWidth = n
-				}
-			case "tab_size":
-				if n, err := strconv.Atoi(value); err == nil {
-					cur.TabWidth = n
-				}
+// rulesFor reads the .editorconfig files from the file's directory upwards, as
+// the EditorConfig specification describes: files nearer the file win, a
+// `root = true` file ends the search, and within a file later sections win.
+func rulesFor(path string) editorConfigRules {
+	var files [][]section
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		if data, err := os.ReadFile(filepath.Join(dir, ".editorconfig")); err == nil {
+			secs, root := parseEditorConfig(string(data), dir, path)
+			files = append(files, secs)
+			if root {
+				break
 			}
 		}
-	}
-	if cur != nil { // close the final section.
-		cfg.tools = append(cfg.tools, *cur)
-	}
-	return cfg
-}
-
-// sectionName extracts the bracketed matchers from a line like "[*.go]" or
-// "*.{rs, go}". ok is false when the line is not a section header.
-func sectionName(line string) (string, bool) {
-	if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-		return line[1 : len(line)-1], true
-	}
-	return "", false
-}
-
-// part splits "key = value" on the first `=`.
-func part(s string) (string, string) {
-	if i := strings.IndexByte(s, '='); i >= 0 {
-		return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:])
-	}
-	return s, ""
-}
-
-// parseBool accepts true/false/y/n/yes/no/on/off (case-insensitive).
-func parseBool(s string) (bool, bool) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "true", "yes", "y", "on":
-		return true, true
-	case "false", "no", "n", "off":
-		return false, true
-	default:
-		return false, false
-	}
-}
-
-// locateEditorConfig walks path's directory and every ancestor looking for an `.editorconfig`,
-// returning the nearest one. ok is false when none was found.
-func locateEditorConfig(path string) (cfg editorConfig, ok bool) {
-	dir := filepath.Dir(path)
-	for {
-		candidate := filepath.Join(dir, ".editorconfig")
-		if data, err := os.ReadFile(candidate); err == nil {
-			return parseEditorConfig(string(data)), true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		if dir == filepath.Dir(dir) {
 			break
 		}
-		dir = parent
 	}
-	return editorConfig{}, false
+	merged := map[string]string{}
+	for i := len(files) - 1; i >= 0; i-- { // farthest first, so nearer files override
+		for _, s := range files[i] {
+			for k, v := range s.props {
+				merged[k] = v
+			}
+		}
+	}
+	var r editorConfigRules
+	if v, ok := boolProp(merged, "trim_trailing_whitespace"); ok {
+		r.trimTrailing = &v
+	}
+	if v, ok := boolProp(merged, "insert_final_newline"); ok {
+		r.finalNewline = &v
+	}
+	if style := merged["indent_style"]; style == "space" || style == "tab" {
+		r.indentStyle = style
+		size := merged["indent_size"]
+		if size == "" || size == "tab" {
+			size = merged["tab_width"]
+		}
+		r.indentSize, _ = strconv.Atoi(size)
+	}
+	return r
 }
 
-// matching returns the first tool in cfg whose glob matches path's base name, and ok true
-// when one matched. Tools are considered in document order; within a tool the first
-// matcher that fails ends the search.
+func boolProp(props map[string]string, key string) (bool, bool) {
+	switch props[key] {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
 
-func (cfg editorConfig) matching(path string) (*tool, bool) {
-	name := filepath.Base(path)
-	for i := range cfg.tools {
-		t := &cfg.tools[i]
-		if !matchGlob(t.Glob, name) { // skip sections whose glob does not hit this file.
+// parseEditorConfig returns the sections of one file that match path, with
+// property names and values lower-cased as the specification says, and whether
+// the file declares `root = true`.
+func parseEditorConfig(content, dir, path string) (matching []section, root bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		rel = filepath.Base(path)
+	}
+	rel = filepath.ToSlash(rel)
+	var cur *section
+	inPreamble := true
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
-		return t, true
+		if line[0] == '[' && strings.HasSuffix(line, "]") {
+			inPreamble = false
+			glob := line[1 : len(line)-1]
+			if globMatches(glob, rel) {
+				matching = append(matching, section{glob: glob, props: map[string]string{}})
+				cur = &matching[len(matching)-1]
+			} else {
+				cur = nil
+			}
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key, value = strings.ToLower(strings.TrimSpace(key)), strings.ToLower(strings.TrimSpace(value))
+		if inPreamble {
+			if key == "root" && value == "true" {
+				root = true
+			}
+			continue
+		}
+		if cur != nil {
+			cur.props[key] = value
+		}
 	}
-	return nil, false
+	return matching, root
 }
 
-// matchGlob matches a simple editorconfig glob against name. It handles "star" patterns
-// (*.go, *.{rs,go}), single-extension globs (*.json) and literal section names (e.g.
-// ".editorconfig"). Brace expansion is not supported, matching editorconfig's own spec.
-func matchGlob(glob, name string) bool {
-	switch glob {
-	case "":
-		return true // a bare section matches everything.
+// globMatches matches an EditorConfig section glob against a path relative to
+// the .editorconfig's directory. A glob without a slash matches the file name
+// at any depth; `*.{go,rs}` alternatives are expanded.
+func globMatches(glob, rel string) bool {
+	for _, g := range expandBraces(glob) {
+		target := rel
+		g = strings.TrimPrefix(g, "/")
+		if !strings.Contains(g, "/") {
+			target = filepath.Base(rel)
+		}
+		g = strings.ReplaceAll(g, "**", "*")
+		if ok, _ := filepath.Match(g, target); ok {
+			return true
+		}
 	}
-	if strings.Contains(glob, "*") {
-		ok, _ := filepath.Match(glob, name) // "*.go", "*.json" etc.
-		return ok
+	return false
+}
+
+// expandBraces turns "*.{go,rs}" into "*.go" and "*.rs".
+func expandBraces(glob string) []string {
+	open := strings.Index(glob, "{")
+	closeIdx := strings.Index(glob, "}")
+	if open < 0 || closeIdx < open {
+		return []string{glob}
 	}
-	if strings.Contains(glob, "{") { // *.{rs,go}, *.rs — fall back to Match's brace support.
-		ok, _ := filepath.Match(glob, name)
-		return ok
+	var out []string
+	for _, alt := range strings.Split(glob[open+1:closeIdx], ",") {
+		out = append(out, expandBraces(glob[:open]+alt+glob[closeIdx+1:])...)
 	}
-	return glob == name // a literal section name matches only that file.
+	return out
+}
+
+// apply returns content with the rules applied. Indentation is only rewritten
+// when convertIndent is set, that is, when no real formatter has handled the
+// file, since formatters own indentation.
+func (r editorConfigRules) apply(content string, convertIndent bool) string {
+	if r.trimTrailing != nil && *r.trimTrailing {
+		lines := strings.Split(content, "\n")
+		for i, l := range lines {
+			lines[i] = strings.TrimRight(l, " \t\r")
+		}
+		content = strings.Join(lines, "\n")
+	}
+	if convertIndent && r.indentStyle != "" && r.indentSize > 0 {
+		content = convertIndentation(content, r.indentStyle, r.indentSize)
+	}
+	if r.finalNewline != nil && content != "" {
+		trimmed := strings.TrimRight(content, "\n")
+		if *r.finalNewline {
+			content = trimmed + "\n"
+		} else {
+			content = trimmed
+		}
+	}
+	return content
+}
+
+// convertIndentation rewrites each line's leading whitespace to the wanted
+// style, keeping nesting depth: every tab becomes size spaces, or each run of
+// size spaces becomes a tab. Spaces that are not a whole number of levels are
+// left alone.
+func convertIndentation(content, style string, size int) string {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		body := strings.TrimLeft(line, " \t")
+		lead := line[:len(line)-len(body)]
+		if lead == "" || body == "" {
+			continue
+		}
+		switch style {
+		case "space":
+			lines[i] = strings.ReplaceAll(lead, "\t", strings.Repeat(" ", size)) + body
+		case "tab":
+			if !strings.Contains(lead, "\t") && len(lead)%size == 0 {
+				lines[i] = strings.Repeat("\t", len(lead)/size) + body
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }

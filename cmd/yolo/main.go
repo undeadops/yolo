@@ -35,8 +35,8 @@ type options struct {
 	resume     bool
 	sessionID  string
 	yes        bool
-	explicit   string // --config as given, for the resume command
 	noFormat   bool
+	explicit   string // --config as given, for the resume command
 	images     stringList
 	prompt     string
 }
@@ -73,7 +73,7 @@ func main() {
 	flag.BoolVar(&o.resume, "c", false, "shorthand for --continue")
 	flag.StringVar(&o.sessionID, "resume", "", "resume the session with this id")
 	flag.BoolVar(&o.yes, "yes", false, "approve every write and shell command without asking")
-	flag.BoolVar(&o.noFormat, "no-format", false, "skip running save-time formatters after writes")
+	flag.BoolVar(&o.noFormat, "no-format", false, "do not run formatters on files yolo writes")
 	flag.Var(&o.images, "image", "attach an image file to the prompt (repeatable; needs a prompt and a vision model)")
 	flag.Parse()
 	o.prompt = flag.Arg(0)
@@ -157,7 +157,9 @@ func execute(o options) error {
 	}
 	ws := &tools.Workspace{Root: root, ExtraRoots: extra}
 	if !o.noFormat {
-		ws.Formatter = formatter.New(os.Stderr, os.Stderr) // best-effort on write/edit.
+		if f := formatter.New(cfg.Formatter, root); f != nil { // nil when "formatter": false
+			ws.Formatter = f
+		}
 	}
 	mgr := startMCP(context.Background(), cfg, func() (map[string]config.MCPServer, error) {
 		fresh, err := config.Load(o.configPath)

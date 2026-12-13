@@ -19,11 +19,10 @@ type Approver interface {
 	Approve(ctx context.Context, action, detail string) (bool, error)
 }
 
-// Formatter runs save-time formatters against a file just written. It is best-effort:
-// a missing command or a failing command is logged and swallowed, never surfaced to the
-// model. Set Workspace.Formatter to run them; leave it nil (the default) to never format.
+// Formatter formats a file that was just written and says what it did ("" if
+// it changed nothing). It is best-effort: it must never fail a write.
 type Formatter interface {
-	Format(path, content string) // one file; no return value.
+	FormatFile(ctx context.Context, path string) string
 }
 
 // Workspace confines file tools to Root plus any ExtraRoots. Relative paths
@@ -40,9 +39,8 @@ type Workspace struct {
 	// refuse to overwrite one it has never looked at. Share one value across
 	// turns; nil means nothing counts as seen.
 	Seen *SeenFiles
-	// Formatter, when set, is run after write_file/edit_file against the new bytes,
-	// so edits land already formatted. It is best-effort: a missing tool or failure is
-	// logged and swallowed, never surfaced to the model. nil means "do not format".
+	// Formatter, when set, runs on every file write_file and edit_file produce, so
+	// edits land already formatted. nil means no formatting.
 	Formatter Formatter
 }
 
@@ -156,4 +154,16 @@ func (w *Workspace) Truncate(s string) string {
 
 func denied() fantasy.ToolResponse {
 	return fantasy.NewTextErrorResponse("permission denied by user")
+}
+
+// formatted runs the formatter on a file just written and returns a note for the
+// tool result: the model should know its bytes were changed after the write.
+func (w *Workspace) formatted(ctx context.Context, path string) string {
+	if w.Formatter == nil {
+		return ""
+	}
+	if note := w.Formatter.FormatFile(ctx, path); note != "" {
+		return " (" + note + "; read the file again before editing it further)"
+	}
+	return ""
 }

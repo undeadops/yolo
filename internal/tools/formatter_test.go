@@ -3,49 +3,104 @@ package tools
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
 
+	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/formatter"
 )
 
-// newFormattedWS returns a workspace with the real formatter wired in, writing diagnostics
-// to /dev/null. The file it formats (w.Root/a.go) writes gofmt output back into w.Root.
-func newFormattedWS(t *testing.T) *Workspace {
-	t.Helper()
+// recordingFormatter rewrites a file to upper case, as a stand-in formatter.
+type recordingFormatter struct{ files []string }
+
+func (r *recordingFormatter) FormatFile(_ context.Context, path string) string {
+	r.files = append(r.files, path)
+	data, _ := os.ReadFile(path)
+	upper := strings.ToUpper(string(data))
+	if upper == string(data) {
+		return ""
+	}
+	os.WriteFile(path, []byte(upper), 0o644)
+	return "formatted with shout"
+}
+
+func TestWriteAndEditPassThroughTheFormatter(t *testing.T) {
 	w := newWS(t, true)
-	nul, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
+	rec := &recordingFormatter{}
+	w.Formatter = rec
+	ctx := context.Background()
+
+	resp, err := w.writeFile(ctx, writeInput{Path: "a.txt", Content: "hello\n"}, fantasy.ToolCall{})
+	got := text(t, resp, err)
+	if resp.IsError || !strings.HasPrefix(got, "wrote a.txt") || !strings.Contains(got, "formatted with shout") || !strings.Contains(got, "read the file again") {
+		t.Fatalf("the model must be told its bytes changed: %q", got)
 	}
-	t.Cleanup(func() { nul.Close() })
-	w.Formatter = formatter.New(nul, nul)
-	return w
+	if data, _ := os.ReadFile(filepath.Join(w.Root, "a.txt")); string(data) != "HELLO\n" {
+		t.Fatalf("file = %q", data)
+	}
+
+	resp, err = w.editFile(ctx, editInput{Path: "a.txt", OldString: "HELLO", NewString: "bye"}, fantasy.ToolCall{})
+	if got := text(t, resp, err); resp.IsError || !strings.Contains(got, "formatted with shout") {
+		t.Fatalf("edit result = %q", got)
+	}
+	if data, _ := os.ReadFile(filepath.Join(w.Root, "a.txt")); string(data) != "BYE\n" {
+		t.Fatalf("edit not formatted: %q", data)
+	}
+	if len(rec.files) != 2 {
+		t.Fatalf("both tools should format, got %v", rec.files)
+	}
+
+	// Already formatted: nothing to report.
+	resp, err = w.writeFile(ctx, writeInput{Path: "b.txt", Content: "ALREADY\n"}, fantasy.ToolCall{})
+	if got := text(t, resp, err); got != "wrote b.txt" {
+		t.Fatalf("no change, no note: %q", got)
+	}
 }
 
-func TestWriteFileTriggersFormatter(t *testing.T) {
-	w := newFormattedWS(t)
+func TestNoFormatterMeansNoChange(t *testing.T) {
+	w := newWS(t, true)
+	resp, err := w.writeFile(context.Background(), writeInput{Path: "a.txt", Content: "hello"}, fantasy.ToolCall{})
+	if got := text(t, resp, err); got != "wrote a.txt" {
+		t.Fatalf("got %q", got)
+	}
+	if data, _ := os.ReadFile(filepath.Join(w.Root, "a.txt")); string(data) != "hello" {
+		t.Fatalf("file = %q", data)
+	}
+}
+
+func TestDeniedWriteIsNotFormattedAndFailedWriteStillWorks(t *testing.T) {
+	w := newWS(t, false)
+	rec := &recordingFormatter{}
+	w.Formatter = rec
+	resp, _ := w.writeFile(context.Background(), writeInput{Path: "x.txt", Content: "hi"}, fantasy.ToolCall{})
+	if !resp.IsError || len(rec.files) != 0 {
+		t.Fatalf("a denied write formats nothing: %+v %v", resp, rec.files)
+	}
+}
+
+func TestRealFormatterOnAGoFile(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt is not installed")
+	}
+	w := newWS(t, true)
+	w.Formatter = formatter.New(config.FormatterConfig{}, w.Root)
 	resp, err := w.writeFile(context.Background(), writeInput{Path: "a.go", Content: "package main\nfunc foo( ){ }\n"}, fantasy.ToolCall{})
-	if text(t, resp, err); resp.IsError {
-		t.Fatalf("write failed: %s", resp.Content)
+	if got := text(t, resp, err); resp.IsError || !strings.Contains(got, "formatted with gofmt") {
+		t.Fatalf("got %q", got)
 	}
-	data, _ := os.ReadFile(filepath.Join(w.Root, "a.go"))
-	if string(data) != "package main\n\nfunc foo() {}\n" {
-		t.Fatalf("file not formatted to:\n%q", data)
+	if data, _ := os.ReadFile(filepath.Join(w.Root, "a.go")); string(data) != "package main\n\nfunc foo() {}\n" {
+		t.Fatalf("file = %q", data)
 	}
-}
-
-func TestEditFileTriggersFormatter(t *testing.T) {
-	w := newFormattedWS(t)
-	put(t, w, "notes.txt", "keep this   \n")
-	resp, err := w.editFile(context.Background(), editInput{Path: "notes.txt", OldString: "keep this   ", NewString: "keep that"}, fantasy.ToolCall{})
-	if text(t, resp, err); resp.IsError {
-		t.Fatalf("edit failed: %s", resp.Content)
+	// An edit that breaks the syntax: gofmt fails, the edit still lands untouched.
+	resp, err = w.editFile(context.Background(), editInput{Path: "a.go", OldString: "foo() {}", NewString: "foo( {"}, fantasy.ToolCall{})
+	if got := text(t, resp, err); resp.IsError || strings.Contains(got, "formatted") {
+		t.Fatalf("a failing formatter must not fail or decorate the edit: %q", got)
 	}
-	data, _ := os.ReadFile(filepath.Join(w.Root, "notes.txt"))
-	if string(data) != "keep that\n" { // gofmt trimmed trailing spaces and added a final newline.
-		t.Fatalf("edit not formatted to:\n%q", data)
+	if data, _ := os.ReadFile(filepath.Join(w.Root, "a.go")); !strings.Contains(string(data), "foo( {") {
+		t.Fatalf("the edit must stay as written: %q", data)
 	}
 }
