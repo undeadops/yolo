@@ -108,7 +108,7 @@ func userPrompts(msgs []fantasy.Message) []string {
 		}
 		for _, part := range m.Content {
 			if p, ok := part.(fantasy.TextPart); ok && strings.TrimSpace(p.Text) != "" {
-				out = append(out, p.Text)
+				out = append(out, stripUndoNote(p.Text))
 				break
 			}
 		}

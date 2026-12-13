@@ -120,6 +120,9 @@ func addColumn(db *sql.DB, table, column, definition string) error {
 	return err
 }
 
+// DataDir is the folder holding the database and the files kept beside it.
+func (s *Store) DataDir() string { return filepath.Dir(s.imagesDir) }
+
 func (s *Store) Close() error { return s.db.Close() }
 
 // Create starts a session. The title is the first line of firstPrompt.

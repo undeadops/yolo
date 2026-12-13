@@ -25,6 +25,14 @@ type Formatter interface {
 	FormatFile(ctx context.Context, path string) string
 }
 
+// ChangeRecorder is told about each file change and shell command so a turn can
+// be undone later. It is best-effort and must never fail a tool.
+type ChangeRecorder interface {
+	Before(path string)
+	After(path string)
+	Shell()
+}
+
 // Workspace confines file tools to Root plus any ExtraRoots. Relative paths
 // resolve against Root, and bash starts there.
 type Workspace struct {
@@ -42,6 +50,9 @@ type Workspace struct {
 	// Formatter, when set, runs on every file write_file and edit_file produce, so
 	// edits land already formatted. nil means no formatting.
 	Formatter Formatter
+	// Changes, when set, records what write_file and edit_file change (and that
+	// bash ran) for undo. nil means nothing is recorded.
+	Changes ChangeRecorder
 }
 
 // SeenFiles is a concurrency-safe set of absolute paths.
@@ -166,4 +177,16 @@ func (w *Workspace) formatted(ctx context.Context, path string) string {
 		return " (" + note + "; read the file again before editing it further)"
 	}
 	return ""
+}
+
+func (w *Workspace) recordBefore(path string) {
+	if w.Changes != nil {
+		w.Changes.Before(path)
+	}
+}
+
+func (w *Workspace) recordAfter(path string) {
+	if w.Changes != nil {
+		w.Changes.After(path)
+	}
 }

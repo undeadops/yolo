@@ -110,6 +110,18 @@ format, so a session can continue on a different model: `yolo --continue --model
 claude/claude-sonnet-5-5 "..."`. Without `-model`, a resumed session uses its
 last model. A run that fails mid-way saves nothing.
 
+### Undo
+
+`/undo` reverts the file changes of the latest turn, and again for the turn
+before it. `/redo` brings back what you undid. Only changes made by `write_file`
+and `edit_file` (and sub-agents) are tracked; whatever `bash` did is not, and the
+reply says so when the turn ran shell commands. The copies live beside the
+database (`undo/<session>/`), not in git, so it works in any folder and survives
+`--continue`. If a file changed since the turn wrote it (you edited it, or a
+shell command did), nothing is touched and the files are listed; `/undo force`
+goes ahead anyway. The next message you send tells the model what was reverted,
+so it re-reads those files. New work after an undo discards the redo.
+
 ## Interactive UI
 
 `enter` sends, `alt+enter` adds a line, `esc` cancels a running turn (nothing

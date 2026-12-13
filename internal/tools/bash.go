@@ -24,6 +24,9 @@ func (w *Workspace) bash(ctx context.Context, in bashInput, _ fantasy.ToolCall) 
 	if !ok {
 		return denied(), nil
 	}
+	if w.Changes != nil {
+		w.Changes.Shell()
+	}
 	runCtx, cancel := context.WithTimeout(ctx, bashTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, "sh", "-c", in.Command)
