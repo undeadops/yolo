@@ -77,6 +77,9 @@ func (w *Workspace) writeFile(ctx context.Context, in writeInput, _ fantasy.Tool
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
 	w.Seen.add(path)
+	if w.Formatter != nil {
+		w.Formatter.Format(path, in.Content) // best-effort; see formatter package.
+	}
 	return fantasy.NewTextResponse("wrote " + in.Path), nil
 }
 
@@ -117,6 +120,9 @@ func (w *Workspace) editFile(ctx context.Context, in editInput, _ fantasy.ToolCa
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
 	w.Seen.add(path)
+	if w.Formatter != nil {
+		w.Formatter.Format(path, updated) // best-effort; see formatter package.
+	}
 	return fantasy.NewTextResponse("edited " + in.Path), nil
 }
 

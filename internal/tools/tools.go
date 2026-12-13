@@ -19,6 +19,13 @@ type Approver interface {
 	Approve(ctx context.Context, action, detail string) (bool, error)
 }
 
+// Formatter runs save-time formatters against a file just written. It is best-effort:
+// a missing command or a failing command is logged and swallowed, never surfaced to the
+// model. Set Workspace.Formatter to run them; leave it nil (the default) to never format.
+type Formatter interface {
+	Format(path, content string) // one file; no return value.
+}
+
 // Workspace confines file tools to Root plus any ExtraRoots. Relative paths
 // resolve against Root, and bash starts there.
 type Workspace struct {
@@ -33,6 +40,10 @@ type Workspace struct {
 	// refuse to overwrite one it has never looked at. Share one value across
 	// turns; nil means nothing counts as seen.
 	Seen *SeenFiles
+	// Formatter, when set, is run after write_file/edit_file against the new bytes,
+	// so edits land already formatted. It is best-effort: a missing tool or failure is
+	// logged and swallowed, never surfaced to the model. nil means "do not format".
+	Formatter Formatter
 }
 
 // SeenFiles is a concurrency-safe set of absolute paths.

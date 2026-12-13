@@ -50,6 +50,36 @@ offered. The question and your answer stay in the transcript.
 read (or edited, or written itself) in this process, even with `-yes`; it tells
 the model to read the file first and then decide or ask.
 
+## Formatters
+
+After a `write_file` or `edit_file`, yolo reruns the formatters for that file,
+so edits land already formatted. Selection mirrors opencode's built-in
+formatters: an `.editorconfig` found walking up from the file, and a built-in
+map of language (by extension) to command.
+
+- **EditorConfig:** yolo reads `.editorconfig` in the file's directory and every
+  ancestor, matching on the section header (`*.go`, `*.{rs,go}`) rather than
+  content. It applies `final_newline` (single trailing newline or none),
+  `trim_trailing_whitespace`, and, for sections declaring `indent_style =
+  space`, converts leading tabs to spaces per `indent_size`.
+- **Built-in commands:** when a language has a command, yolo runs it (reading
+  stdin, writing stdout) against the file and writes the reformatted bytes back.
+
+```json
+{"go": "gofmt", "typescript": "prettier --stdin-filepath {path}",
+ "rust": "cargo fmt --message-format=json-fixable -"}
+```
+
+Selection is two-way: if an `.editorconfig` matches, its rules apply and the
+built-in command is skipped; otherwise a language with a command runs it. With
+neither (an extension yolo does not know, or no config), nothing runs — and that
+is fine: formatters are opt-in.
+
+A formatter is best-effort. If the command is not installed or fails, yolo says
+so in the status line (or `-`/a run on stderr) and moves on; it never blocks a
+write or fails the turn. Use `--no-format` to skip it entirely (handy for
+generative edits that should stay verbatim).
+
 ## Sessions
 
 Every run is saved to SQLite at `$XDG_DATA_HOME/yolo/yolo.db` (default
@@ -91,6 +121,11 @@ Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to
 `[Pasted text #1 +12 lines]`. The model still receives the full text; the
 transcript keeps the compact form, and long messages show shortened there.
 Backspace right after a placeholder removes all of it.
+
+On quit, yolo leaves a small dumpster fire, a tagline, and (if you said
+anything) the session's title with the exact command to continue it, like
+`yolo --resume d1bef415` (plus `--config` if you used one). `"quietExit": true`
+in the config turns it off.
 
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;

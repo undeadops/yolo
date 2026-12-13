@@ -16,6 +16,7 @@ import (
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/session"
 	"github.com/undeadops/yolo/internal/tools"
+	"github.com/undeadops/yolo/internal/tui"
 )
 
 func sse(w http.ResponseWriter, chunks ...string) {
@@ -195,5 +196,43 @@ func TestResumeFlagsCarryOptionsThatShapeTheSession(t *testing.T) {
 		if got := strings.Join(resumeFlags(c.config, c.yes), " "); got != c.want {
 			t.Errorf("resumeFlags(%q, %v) = %q, want %q", c.config, c.yes, got, c.want)
 		}
+	}
+}
+
+func TestResumeCommandAndFarewell(t *testing.T) {
+	if got := resumeCommand("ab12cd34", ""); got != "yolo --resume ab12cd34" {
+		t.Fatalf("got %q", got)
+	}
+	if got := resumeCommand("ab12cd34", "/x/yolo.json"); got != "yolo --resume ab12cd34 --config /x/yolo.json" {
+		t.Fatalf("a custom config must be carried over, got %q", got)
+	}
+
+	store, err := session.Open(filepath.Join(t.TempDir(), "yolo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	id, _ := store.Create("fake/m", "/w", "Fix the flaky test")
+
+	var out bytes.Buffer
+	printFarewell(&out, store, tui.Exit{SessionID: id, ModelRef: "fake/m"}, "")
+	for _, want := range []string{"Fix the flaky test", "yolo --resume " + id, "▄▄▄█ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("banner missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "\x1b[") {
+		t.Fatal("not a terminal, so no colour")
+	}
+
+	out.Reset()
+	printFarewell(&out, store, tui.Exit{}, "")
+	if strings.Contains(out.String(), "Session") || !strings.Contains(out.String(), "▄▄▄█") {
+		t.Fatalf("with no session only the art shows:\n%s", out.String())
+	}
+	out.Reset()
+	printFarewell(&out, store, tui.Exit{SessionID: "gone"}, "")
+	if strings.Contains(out.String(), "Session") {
+		t.Fatal("an unknown session shows no session line")
 	}
 }

@@ -190,3 +190,16 @@ func TestAgentsOverlayMergesByName(t *testing.T) {
 		t.Fatalf("agents = %+v", cfg.Agents)
 	}
 }
+
+func TestQuietExitSetting(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{"quietExit": true}`)
+	t.Chdir(dir)
+	cfg, err := Load(user)
+	if err != nil || !cfg.QuietExit {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if cfg2, _ := Load(writeFile(t, dir, "other.json", `{}`)); cfg2.QuietExit {
+		t.Fatal("off by default")
+	}
+}

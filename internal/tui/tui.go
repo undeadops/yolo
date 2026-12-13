@@ -76,8 +76,9 @@ type Model struct {
 	ctxTokens int
 }
 
-// Run starts the TUI and blocks until it exits.
-func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) error {
+// Run starts the TUI and blocks until it exits, then reports the session it
+// ended on.
+func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) (Exit, error) {
 	eng.Models = provider.NewCatalog() // before New, which starts the lookup for the first model
 	m := New(eng, sessionID, modelRef)
 	p := tea.NewProgram(m)
@@ -86,9 +87,16 @@ func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) error {
 	m.appr = a
 	a.SetAlwaysAsk(func(server, tool string) bool { return mcp.AlwaysAsks(eng.Config.MCP, server, tool) })
 	eng.Models.SetOnUpdate(func() { p.Send(infoMsg{}) }) // redraw, and resolve vision, when an answer arrives
-	_, err := p.Run()
-	return err
+	final, err := p.Run()
+	exit := Exit{SessionID: sessionID, ModelRef: modelRef}
+	if fm, ok := final.(*Model); ok {
+		exit = fm.exit()
+	}
+	return exit, err
 }
+
+// exit is the session and model the UI ended on.
+func (m *Model) exit() Exit { return Exit{SessionID: m.sessionID, ModelRef: m.modelRef} }
 
 // New builds the model. Tests use it directly; Run wires it to a Program.
 func New(eng *engine.Engine, sessionID, modelRef string) *Model {
