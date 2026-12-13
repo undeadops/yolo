@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"charm.land/lipgloss/v2"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/formatter"
 	"github.com/undeadops/yolo/internal/herdr"
 	"github.com/undeadops/yolo/internal/imageprep"
 	"github.com/undeadops/yolo/internal/mcp"
@@ -33,6 +35,8 @@ type options struct {
 	resume     bool
 	sessionID  string
 	yes        bool
+	explicit   string // --config as given, for the resume command
+	noFormat   bool
 	images     stringList
 	prompt     string
 }
@@ -69,6 +73,7 @@ func main() {
 	flag.BoolVar(&o.resume, "c", false, "shorthand for --continue")
 	flag.StringVar(&o.sessionID, "resume", "", "resume the session with this id")
 	flag.BoolVar(&o.yes, "yes", false, "approve every write and shell command without asking")
+	flag.BoolVar(&o.noFormat, "no-format", false, "skip running save-time formatters after writes")
 	flag.Var(&o.images, "image", "attach an image file to the prompt (repeatable; needs a prompt and a vision model)")
 	flag.Parse()
 	o.prompt = flag.Arg(0)
@@ -106,6 +111,7 @@ func cmdUpdate(parent context.Context) error {
 
 func execute(o options) error {
 	explicitConfig := o.configPath
+	o.explicit = explicitConfig
 	if o.configPath == "" {
 		var err error
 		if o.configPath, err = config.DefaultPath(); err != nil {
@@ -150,6 +156,9 @@ func execute(o options) error {
 		return err
 	}
 	ws := &tools.Workspace{Root: root, ExtraRoots: extra}
+	if !o.noFormat {
+		ws.Formatter = formatter.New(os.Stderr, os.Stderr) // best-effort on write/edit.
+	}
 	mgr := startMCP(context.Background(), cfg, func() (map[string]config.MCPServer, error) {
 		fresh, err := config.Load(o.configPath)
 		if err != nil {
@@ -219,7 +228,35 @@ func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *
 	if act != nil && prev.ID != "" {
 		act.Session(prev.ID, modelRef) // a resumed session is the one to reopen
 	}
-	return tui.Run(eng, appr, prev.ID, modelRef)
+	exit, err := tui.Run(eng, appr, prev.ID, modelRef)
+	if err == nil && !cfg.QuietExit {
+		printFarewell(os.Stdout, store, exit, o.explicit)
+	}
+	return err
+}
+
+// printFarewell shows the exit banner, with the session and how to resume it
+// when there was one.
+func printFarewell(w io.Writer, store *session.Store, exit tui.Exit, explicitConfig string) {
+	info := tui.FarewellInfo{Tagline: int(time.Now().UnixNano() / 1000), Styled: isTerminal(os.Stdout)}
+	if exit.SessionID != "" {
+		if s, err := store.Get(exit.SessionID); err == nil {
+			info.Title = s.Title
+			info.ResumeCommand = resumeCommand(exit.SessionID, explicitConfig)
+		}
+	}
+	banner := tui.Farewell(info)
+	if info.Styled {
+		lipgloss.Fprint(w, banner) // lowers colours to what the terminal supports
+		return
+	}
+	fmt.Fprint(w, banner)
+}
+
+// resumeCommand is what to type to continue a session.
+func resumeCommand(sessionID, explicitConfig string) string {
+	parts := append([]string{"yolo", "--resume", sessionID}, resumeFlags(explicitConfig, false)...)
+	return strings.Join(parts, " ")
 }
 
 func firstNonEmpty(values ...string) string {

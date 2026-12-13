@@ -23,6 +23,8 @@ type Config struct {
 	MCP       map[string]MCPServer `json:"mcp"`
 	Compact   Compaction           `json:"compaction"`
 	Agents    map[string]Agent     `json:"agents"`
+	// QuietExit turns off the banner shown when the UI closes.
+	QuietExit bool `json:"quietExit"`
 }
 
 // ConsultAgent is the name under agents that the consult tool and /consult use.
@@ -150,6 +152,9 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	}
 	if next.Model != "" {
 		cfg.Model = next.Model
+	}
+	if next.QuietExit {
+		cfg.QuietExit = true
 	}
 	if next.Compact != (Compaction{}) {
 		cfg.Compact = next.Compact
