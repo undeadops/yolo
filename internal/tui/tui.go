@@ -57,7 +57,10 @@ type Model struct {
 	blocks   []block
 	vp       viewport.Model
 	input    textarea.Model
-	history  inputHistory // inputs the up arrow recalls
+	history  inputHistory    // inputs the up arrow recalls
+	steer    engine.Steering // messages typed while a turn runs, for the engine to take
+	steerQ   []histEntry     // the same messages as shown above the input, until the model has them
+	running  bool            // a model turn (not a consult or compaction) is in progress
 	width    int
 	height   int
 	ready    bool
@@ -197,6 +200,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.waitingAt = time.Time{}
 		}
+	case steeredMsg:
+		m.deliverQueued(int(msg))
 	case waitHintMsg:
 		if !m.waitingAt.IsZero() { // a hint for a wait that is still going
 			m.waitHint = string(msg)
@@ -259,6 +264,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case doneMsg:
 		m.cancel = nil
+		m.running = false
 		m.waitingAt, m.waitHint = time.Time{}, ""
 		m.question = nil
 		if msg.sessionID != "" {
@@ -273,6 +279,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice("cancelled (nothing from this turn was saved)")
 		}
 		m.refresh()
+		if cmd := m.leftoverQueue(msg.err); cmd != nil {
+			return m, cmd
+		}
 		return m, m.followUp() // agents may have finished during the turn
 	}
 	var cmd tea.Cmd
@@ -305,6 +314,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.vp, cmd = m.vp.Update(msg)
 		return m, cmd
+	case "shift+up":
+		m.vp.ScrollUp(scrollLines)
+		return m, nil
+	case "shift+down":
+		m.vp.ScrollDown(scrollLines)
+		return m, nil
+	case "ctrl+home":
+		m.vp.GotoTop()
+		return m, nil
+	case "ctrl+end":
+		m.vp.GotoBottom()
+		return m, nil
 	case "backspace":
 		if m.deletePlaceholderBeforeCursor() {
 			return m, nil
@@ -727,8 +748,11 @@ func hasServer(mgr *mcp.Manager, name string) bool {
 
 func (m *Model) submit() tea.Cmd {
 	text := strings.TrimSpace(m.input.Value())
-	if text == "" || m.busy() {
+	if text == "" {
 		return nil
+	}
+	if m.busy() {
+		return m.queueInput(text)
 	}
 	if strings.HasPrefix(text, "/") {
 		m.history.add(histEntry{text: text})
@@ -759,7 +783,8 @@ func (m *Model) submit() tea.Cmd {
 func (m *Model) startTurn(prompt string, images []fantasy.FilePart) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
-	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: prompt, Images: images}
+	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: prompt, Images: images, Steer: &m.steer}
+	m.running = true
 	send := m.send
 	run := func() tea.Msg {
 		res, err := m.eng.Run(ctx, turn, engine.Events{
@@ -769,6 +794,7 @@ func (m *Model) startTurn(prompt string, images []fantasy.FilePart) tea.Cmd {
 			ModelSwitch: func(f, t string) { send(switchMsg{f, t}) },
 			Waiting:     func(on bool) { send(waitMsg(on)) },
 			WaitHint:    func(h string) { send(waitHintMsg(h)) },
+			Steered:     func(n int) { send(steeredMsg(n)) },
 		})
 		return doneMsg{sessionID: res.SessionID, contextTokens: res.ContextTokens, err: err}
 	}

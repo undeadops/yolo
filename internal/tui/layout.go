@@ -43,8 +43,18 @@ func (m *Model) resize(w, h int) {
 	mw := m.width
 	m.input.SetWidth(max(mw-4, 10))
 	m.vp.SetWidth(mw)
-	m.vp.SetHeight(max(h-promptRows-statusRows, 3))
+	m.relayout()
 	m.refresh()
+}
+
+// relayout fits the transcript to what is left once the prompt box (which grows
+// with queued messages) and the status line have their rows.
+func (m *Model) relayout() {
+	atBottom := m.vp.AtBottom()
+	m.vp.SetHeight(max(m.height-promptRows-m.queueRows()-statusRows, 3))
+	if atBottom {
+		m.vp.GotoBottom()
+	}
 }
 
 func (m *Model) refresh() {
@@ -111,7 +121,8 @@ func (m *Model) promptBox(width int) string {
 			info += onPanel(colDim).Render(" · text only")
 		}
 	}
-	return bar(strings.Join([]string{"", m.input.View(), info, ""}, "\n"), width, colAccent)
+	rows := append([]string{""}, m.queueLines(width)...)
+	return bar(strings.Join(append(rows, m.input.View(), info, ""), "\n"), width, colAccent)
 }
 
 func (m *Model) statusLine(width int) string {
@@ -130,6 +141,13 @@ func (m *Model) statusLine(width int) string {
 		}
 	case m.eng.RunningAgents() > 0:
 		left = dimStyle.Render(m.agentsLabel()) + "  " + boldStyle.Render("esc") + " " + dimStyle.Render("stop")
+	}
+	if !m.vp.AtBottom() && m.picker == nil && m.question == nil && m.pending == nil {
+		hint := dimStyle.Render("scrolled up  ") + boldStyle.Render("ctrl+end") + " " + dimStyle.Render("latest")
+		if left != "" {
+			left += "  ·  "
+		}
+		left += hint
 	}
 	right := boldStyle.Render("/help") + " " + dimStyle.Render("commands")
 	if m.eng.MCP != nil {

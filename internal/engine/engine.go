@@ -145,6 +145,9 @@ type Events struct {
 	// own explanation (it is loading the model, or it is reading the prompt),
 	// or "" when the server does not say.
 	WaitHint func(hint string)
+	// Steered is called when n messages from Turn.Steer have been delivered to
+	// the model, in the order they were queued.
+	Steered func(n int)
 }
 
 type Turn struct {
@@ -152,6 +155,9 @@ type Turn struct {
 	ModelRef  string // provider/model
 	Prompt    string
 	Images    []fantasy.FilePart // attached to the prompt
+	// Steer, when set, holds messages typed while the turn runs; they reach the
+	// model at the next step boundary. See Steering.
+	Steer *Steering
 }
 
 type Result struct {
@@ -215,12 +221,16 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		agentTools = append(agentTools, e.delegateTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}, ev), e.awaitTool())
 		promptHints = append(promptHints, e.delegateHint())
 	}
+	var steer *steerer
+	if t.Steer != nil {
+		steer = &steerer{queue: t.Steer, ev: ev}
+	}
 	agent := fantasy.NewAgent(model, append([]fantasy.AgentOption{
 		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()), promptHints...)),
 		fantasy.WithTools(agentTools...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
-	}, e.cacheOptions(providerID)...)...)
+	}, e.stepOptions(providerID, steer)...)...)
 	slow := newSlowWait(
 		func() string { return e.loadHint(ctx, t.ModelRef) },
 		func(hint string) {
@@ -278,7 +288,11 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if len(result.Steps) >= maxSteps && endedOnToolCalls(result) {
 		notify(ev, fmt.Sprintf("stopped after %d steps; send another message to continue", maxSteps))
 	}
-	res, err := e.save(t, result)
+	var injected []injection
+	if steer != nil {
+		injected = steer.done
+	}
+	res, err := e.save(t, result, injected)
 	if err == nil {
 		e.noteSession(res.SessionID, t.ModelRef)
 	}
@@ -373,7 +387,7 @@ func firstLine(s string) string {
 	return line
 }
 
-func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
+func (e *Engine) save(t Turn, result *fantasy.AgentResult, injected []injection) (Result, error) {
 	id := t.SessionID
 	if id == "" {
 		var err error
@@ -382,7 +396,12 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult) (Result, error) {
 		}
 	}
 	msgs := []fantasy.Message{fantasy.NewUserMessage(t.Prompt, t.Images...)}
-	for _, step := range result.Steps {
+	for i, step := range result.Steps {
+		for _, in := range injected { // a steering message goes where the model first saw it
+			if in.beforeStep == i {
+				msgs = append(msgs, fantasy.NewUserMessage(in.text))
+			}
+		}
 		msgs = append(msgs, step.Messages...)
 	}
 	if err := e.Store.Append(id, t.ModelRef, msgs); err != nil {
