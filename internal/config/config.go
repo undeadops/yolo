@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -21,7 +22,31 @@ type Config struct {
 	Workspace Workspace            `json:"workspace"`
 	MCP       map[string]MCPServer `json:"mcp"`
 	Compact   Compaction           `json:"compaction"`
+	Agents    map[string]Agent     `json:"agents"`
 }
+
+// ConsultAgent is the name under agents that the consult tool and /consult use.
+const ConsultAgent = "consult"
+
+// Agent is another model the assistant can bring in. The one named "consult"
+// answers questions; any other is a sub-agent that can be given tasks.
+type Agent struct {
+	Model       string `json:"model"` // provider/model
+	Description string `json:"description,omitempty"`
+	// Tools is what a sub-agent may use: "readonly" (the default) or "all",
+	// which adds writing, editing and shell commands (each still asks first).
+	Tools    string `json:"tools,omitempty"`
+	MaxSteps int    `json:"maxSteps,omitempty"`
+	Prompt   string `json:"prompt,omitempty"` // extra instructions for a sub-agent
+	// Trust skips the approval prompt. Without it, work sent to a different
+	// provider than the one in use asks first.
+	Trust bool `json:"trust,omitempty"`
+}
+
+const (
+	ToolsReadOnly = "readonly"
+	ToolsAll      = "all"
+)
 
 // Compaction controls summarizing old turns when the context fills up. The
 // zero value means "on, at 80% full, keeping the newest 25% verbatim".
@@ -98,7 +123,7 @@ func DefaultPath() (string, error) {
 // Load reads the user config, then overlays ./yolo.json if present.
 // Providers in the project file replace same-named user providers.
 func Load(userPath string) (*Config, error) {
-	cfg := &Config{Provider: map[string]Provider{}, MCP: map[string]MCPServer{}}
+	cfg := &Config{Provider: map[string]Provider{}, MCP: map[string]MCPServer{}, Agents: map[string]Agent{}}
 	if err := mergeFile(cfg, userPath, true); err != nil {
 		return nil, err
 	}
@@ -133,10 +158,42 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	for name, srv := range next.MCP {
 		cfg.MCP[name] = srv
 	}
+	for name, a := range next.Agents {
+		cfg.Agents[name] = a
+	}
+	return nil
+}
+
+var agentName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func (c *Config) validateAgents() error {
+	for name, a := range c.Agents {
+		if !agentName.MatchString(name) {
+			return fmt.Errorf("agent %q: names are lower case letters, digits, - and _", name)
+		}
+		providerID, _, err := ParseModelRef(a.Model)
+		if err != nil {
+			return fmt.Errorf("agent %q: model: %w", name, err)
+		}
+		if _, ok := c.Provider[providerID]; !ok {
+			return fmt.Errorf("agent %q: unknown provider %q", name, providerID)
+		}
+		switch a.Tools {
+		case "", ToolsReadOnly, ToolsAll:
+		default:
+			return fmt.Errorf("agent %q: tools must be %q or %q", name, ToolsReadOnly, ToolsAll)
+		}
+		if a.MaxSteps < 0 {
+			return fmt.Errorf("agent %q: maxSteps must not be negative", name)
+		}
+	}
 	return nil
 }
 
 func (c *Config) validate() error {
+	if err := c.validateAgents(); err != nil {
+		return err
+	}
 	for name, srv := range c.MCP {
 		normalized, err := srv.normalize(name)
 		if err != nil {

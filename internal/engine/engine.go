@@ -166,8 +166,13 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if e.MCP != nil {
 		agentTools = append(agentTools, e.MCP.Tools(ws.Approver, &ws)...)
 	}
+	var promptHints []string
+	if _, ok := e.consultAgent(); ok {
+		agentTools = append(agentTools, e.consultTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}))
+		promptHints = append(promptHints, consultHint)
+	}
 	agent := fantasy.NewAgent(model,
-		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()))),
+		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()), promptHints...)),
 		fantasy.WithTools(agentTools...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
@@ -338,7 +343,7 @@ func (e *Engine) Instructions() []instructions.File {
 
 // SystemPrompt tells the model where it is and that it can act, so it uses
 // its tools instead of asking the user to run commands.
-func SystemPrompt(ws *tools.Workspace, now time.Time, standing string) string {
+func SystemPrompt(ws *tools.Workspace, now time.Time, standing string, hints ...string) string {
 	var b strings.Builder
 	b.WriteString("You are yolo, a terse coding assistant running in the user's terminal. ")
 	b.WriteString("You can read and change files and run shell commands on their machine through your tools. ")
@@ -357,6 +362,9 @@ func SystemPrompt(ws *tools.Workspace, now time.Time, standing string) string {
 	b.WriteString("- Instructions from the user or the project take precedence over these defaults.")
 	if ws.Asker != nil {
 		b.WriteString("\n\nWhen you need a decision or information only the user has, call ask_user with one clear question, and short options when the likely answers are known, instead of guessing. Do not ask about anything your tools can find out.")
+	}
+	for _, h := range hints {
+		b.WriteString("\n\n" + h)
 	}
 	if standing != "" {
 		b.WriteString("\n\n" + standing)

@@ -31,6 +31,11 @@ type (
 		err           error
 	}
 	infoMsg     struct{} // a server reported model details
+	consultDone struct {
+		res      engine.ConsultResult
+		question string
+		err      error
+	}
 	compactDone struct {
 		res engine.CompactResult
 		err error
@@ -170,6 +175,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askMsg:
 		m.question = newQuestion(msg)
 		m.input.Reset()
+	case consultDone:
+		m.cancel = nil
+		switch {
+		case msg.err == context.Canceled:
+			m.notice("consultation cancelled")
+		case msg.err != nil:
+			m.blocks = append(m.blocks, block{kind: blockError, text: "consult: " + msg.err.Error()})
+			m.refresh()
+		default:
+			m.sessionID = msg.res.SessionID
+			m.ctxTokens = msg.res.ContextTokens
+			m.blocks = append(m.blocks, block{kind: blockConsult, text: msg.res.Model + "\n" + msg.question + "\n" + msg.res.Answer})
+			m.refresh()
+		}
 	case compactDone:
 		m.cancel = nil
 		switch {
@@ -257,6 +276,45 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+// consultCommand handles /consult [provider/model] QUESTION: it asks another
+// model with the conversation so far as context, and keeps the answer in the
+// session for the model in use to see.
+func (m *Model) consultCommand(arg string) tea.Cmd {
+	model, question := m.splitConsultArgs(arg)
+	switch {
+	case question == "":
+		m.notice("usage: /consult [provider/model] QUESTION. Asks another model, sending the conversation so far, and gives your model the answer.")
+		return nil
+	case model == "":
+		m.notice("no consultant configured. Add \"agents\": {\"consult\": {\"model\": \"claude/claude-opus-5-5\"}} to the config, or name one: /consult claude/claude-opus-5-5 your question")
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.notice("asking " + model + "… (esc to cancel)")
+	id, current := m.sessionID, m.modelRef
+	run := func() tea.Msg {
+		res, err := m.eng.Consult(ctx, id, current, model, question)
+		return consultDone{res: res, question: question, err: err}
+	}
+	return tea.Batch(run, tick())
+}
+
+// splitConsultArgs reads an optional leading provider/model from /consult
+// arguments. Without one the configured consultant is used.
+func (m *Model) splitConsultArgs(arg string) (model, question string) {
+	first, rest, _ := strings.Cut(strings.TrimSpace(arg), " ")
+	if providerID, _, err := config.ParseModelRef(first); err == nil {
+		if _, known := m.eng.Config.Provider[providerID]; known {
+			return first, strings.TrimSpace(rest)
+		}
+	}
+	if agent, ok := m.eng.Config.Agents[config.ConsultAgent]; ok {
+		model = agent.Model
+	}
+	return model, strings.TrimSpace(arg)
 }
 
 // compactCommand summarizes the conversation so far, keeping the newest turn.
@@ -472,6 +530,8 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.mcpCommand(arg)
 	case "/compact":
 		return m.compactCommand()
+	case "/consult":
+		return m.consultCommand(arg)
 	case "/image":
 		return m.imageCommand(arg)
 	case "/sessions":
@@ -479,7 +539,7 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /image PATH  /mcp [reload|NAME]  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /consult [model] Q  /image PATH  /mcp [reload|NAME]  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
 	}
 	return nil

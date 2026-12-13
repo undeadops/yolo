@@ -95,7 +95,7 @@ Backspace right after a placeholder removes all of it.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/consult [model] Q`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 
@@ -141,6 +141,29 @@ In a directory, `AGENTS.md` is used if present, otherwise `CLAUDE.md`. The same
 file reached by symlink, or identical content, is loaded once. Each file is
 capped at 32 KB. Loading is silent. `@file` imports
 inside these files are not followed yet.
+
+## Consulting another model
+
+Ask a stronger model for advice without leaving your local one. Name it in the
+config:
+
+```json
+"agents": { "consult": { "model": "claude/claude-opus-5-5" } }
+```
+
+- **The model decides:** it gets a `consult` tool (`question`, `context`,
+  optional `include_history`) and is told to use it when stuck. The consultant
+  has no tools and sees only what is sent. Its answer comes back as the tool
+  result.
+- **You decide:** `/consult QUESTION` (or `/consult provider/model QUESTION`)
+  sends the conversation so far to that model and records its answer in the
+  session, so the model you are using sees it on its next turn.
+- **Privacy:** a consult that goes to a different provider than the one you are
+  chatting with asks for approval first, showing the model, the question and
+  about how many tokens leave, and whether the conversation is included. `y`,
+  `n`, or `a` for always this session. `"trust": true` on the agent skips the
+  prompt, and a consultant on the same provider as your current model does not
+  ask. `/consult` is your own request, so it does not ask.
 
 ## Images
 
