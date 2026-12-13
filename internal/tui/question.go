@@ -102,7 +102,7 @@ func (m *Model) handleQuestionKey(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *Model) cancelTurn() tea.Cmd {
 	if m.busy() {
-		m.cancel()
+		m.interrupt()
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 
@@ -64,9 +65,12 @@ func localServer(t *testing.T, toolArgs string, bodies *[]string) *httptest.Serv
 // answer once a tool result is in the request.
 func localToolServer(t *testing.T, toolName, toolArgs string, bodies *[]string) *httptest.Server {
 	t.Helper()
+	var mu sync.Mutex // a background sub-agent may use this server too
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
 		*bodies = append(*bodies, string(b))
+		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		if strings.Contains(string(b), `"role":"tool"`) {
 			chunk(w, `{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"thanks"},"finish_reason":"stop"}]}`)
@@ -90,6 +94,17 @@ func runTurn(t *testing.T, eng *Engine, prompt string) {
 	t.Helper()
 	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: prompt}, Events{}); err != nil {
 		t.Fatal(err)
+	}
+	settle(t, eng)
+}
+
+// settle waits for background sub-agents, so a test can look at what they did.
+func settle(t *testing.T, eng *Engine) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := eng.WaitAgents(ctx); err != nil {
+		t.Fatalf("background agents did not finish: %v", err)
 	}
 }
 

@@ -122,6 +122,11 @@ func (m *Model) statusLine(width int) string {
 		left = warnStyle.Render("waiting for your answer above")
 	case m.busy():
 		left = m.spinner() + " " + m.busyText()
+		if label := m.agentsLabel(); label != "" {
+			left += dimStyle.Render("  ·  " + label)
+		}
+	case m.eng.RunningAgents() > 0:
+		left = dimStyle.Render(m.agentsLabel()) + "  " + boldStyle.Render("esc") + " " + dimStyle.Render("stop")
 	}
 	right := boldStyle.Render("/help") + " " + dimStyle.Render("commands")
 	if m.eng.MCP != nil {
@@ -161,6 +166,15 @@ func (m *Model) busyText() string {
 		text += " · a local model may still be loading"
 	}
 	return warnStyle.Render(text) + "  " + interrupt
+}
+
+// agentsLabel says how many background sub-agents are working, or "".
+func (m *Model) agentsLabel() string {
+	n := m.eng.RunningAgents()
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d background %s", n, plural(n, "agent", "agents"))
 }
 
 // spinner is a row of dots with one bright dot sweeping across.

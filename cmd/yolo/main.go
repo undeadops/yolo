@@ -339,7 +339,30 @@ func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *
 		Prompt:    o.prompt,
 		Images:    images,
 	}
-	_, err = eng.Run(context.Background(), turn, engine.PrintEvents(out, status))
+	events := engine.PrintEvents(out, status)
+	res, err := eng.Run(context.Background(), turn, events)
+	for i := 0; err == nil && i < maxFollowUps; i++ {
+		report, ok := finishedReports(eng)
+		if !ok {
+			break
+		}
+		fmt.Fprintln(status, "[note] background agents finished: sending their reports to the model")
+		fmt.Fprintln(out)
+		turn = engine.Turn{SessionID: res.SessionID, ModelRef: turn.ModelRef, Prompt: report}
+		res, err = eng.Run(context.Background(), turn, events)
+	}
 	fmt.Fprintln(out)
 	return err
+}
+
+// maxFollowUps bounds how many times a one-shot run goes back to the model with
+// background reports, so agents that start more agents cannot run forever.
+const maxFollowUps = 5
+
+// finishedReports waits for background sub-agents and returns their reports.
+func finishedReports(eng *engine.Engine) (string, bool) {
+	if err := eng.WaitAgents(context.Background()); err != nil {
+		return "", false
+	}
+	return eng.TakeReports()
 }

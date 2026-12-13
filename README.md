@@ -283,6 +283,8 @@ Answer with `y` (this once), `a` (always this tool, for the session), `s`
 Any other entry under `agents` is a sub-agent the model can hand a task to with
 the `delegate` tool. It runs in a fresh context with its own model and returns
 a report, so exploring or searching many files does not fill your window.
+Sub-agents run **in the background**: `delegate` returns a job id at once, so
+the model can start several and keep working.
 
 ```json
 "agents": {
@@ -309,7 +311,14 @@ a report, so exploring or searching many files does not fill your window.
 - **Visible:** its tool calls appear in the transcript as `explorer › grep ...`
   (collapsed with the rest), and a note says how many it made. `/agents` lists
   what is configured and which will ask.
-- **Not yet:** sub-agents run one at a time, and cannot use MCP tools.
+- **Background:** the model collects reports with `await_agents` (it waits for
+  them by default). If a turn ends first, the report is sent to the model as a
+  message when the agent finishes: the TUI starts a turn for it, and one-shot
+  mode waits and goes back to the model (up to 5 times). The status line shows
+  `N background agents` while any are working. `esc` stops them (along with the
+  turn), as does `/new`; interrupting a turn while it waits for one does not.
+  Approvals from several agents at once queue up in the prompt above the input.
+- **Not yet:** sub-agents cannot use MCP tools.
 
 ## Images
 

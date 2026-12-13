@@ -38,6 +38,10 @@ type Engine struct {
 	Store     *session.Store
 	MCP       *mcp.Manager // optional; its tools join the built-in ones
 	Activity  Activity     // optional; told when turns start and end
+	// AgentDone, when set, is called each time a background sub-agent finishes.
+	AgentDone func()
+
+	board jobBoard // background sub-agents
 
 	// Models remembers what servers report about their models (context
 	// window, vision). Created on first use if nil.
@@ -201,7 +205,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		promptHints = append(promptHints, consultHint)
 	}
 	if len(e.delegates()) > 0 {
-		agentTools = append(agentTools, e.delegateTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}, ev))
+		agentTools = append(agentTools, e.delegateTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}, ev), e.awaitTool())
 		promptHints = append(promptHints, e.delegateHint())
 	}
 	agent := fantasy.NewAgent(model,
