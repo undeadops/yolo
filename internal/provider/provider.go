@@ -15,8 +15,9 @@ import (
 	"github.com/undeadops/yolo/internal/config"
 )
 
-// New builds the fantasy provider described by p.
-func New(p config.Provider) (fantasy.Provider, error) {
+// New builds the fantasy provider described by p. Its requests go through
+// lim when it is not nil.
+func New(p config.Provider, lim *Limiter) (fantasy.Provider, error) {
 	apiKey := config.ResolveSecret(p.Options.APIKey)
 	switch p.Type {
 	case config.TypeAnthropic:
@@ -24,12 +25,19 @@ func New(p config.Provider) (fantasy.Provider, error) {
 		if p.Options.BaseURL != "" {
 			opts = append(opts, anthropic.WithBaseURL(p.Options.BaseURL))
 		}
+		if lim != nil {
+			opts = append(opts, anthropic.WithHTTPClient(limitedClient{lim, http.DefaultClient}))
+		}
 		return anthropic.New(opts...)
 	case config.TypeOpenAICompat:
-		return openaicompat.New(
+		opts := []openaicompat.Option{
 			openaicompat.WithBaseURL(p.Options.BaseURL),
 			openaicompat.WithAPIKey(apiKey),
-		)
+		}
+		if lim != nil {
+			opts = append(opts, openaicompat.WithHTTPClient(limitedClient{lim, http.DefaultClient}))
+		}
+		return openaicompat.New(opts...)
 	}
 	return nil, fmt.Errorf("unknown provider type %q", p.Type)
 }

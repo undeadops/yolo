@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -58,12 +59,33 @@ func (s *slowWatch) cancelLocked() {
 	}
 }
 
-// loadHint asks the model's server why it is slow. It is "" for servers that
-// cannot say, which is most of them.
+// limiter returns the limit on concurrent requests to a provider, shared by
+// everything that talks to it: the main turn, sub-agents, consults. It is nil
+// when the provider is not limited.
+func (e *Engine) limiter(providerID string) *provider.Limiter {
+	e.limitMu.Lock()
+	defer e.limitMu.Unlock()
+	if lim, ok := e.limiters[providerID]; ok {
+		return lim
+	}
+	if e.limiters == nil {
+		e.limiters = map[string]*provider.Limiter{}
+	}
+	lim := provider.NewLimiter(provider.ConcurrencyLimit(e.Config.Provider[providerID]))
+	e.limiters[providerID] = lim
+	return lim
+}
+
+// loadHint explains a slow first answer: the request is queued behind others,
+// or (for servers that can say, like oMLX) the model is loading. It is "" when
+// nothing can be said.
 func (e *Engine) loadHint(ctx context.Context, modelRef string) string {
 	providerID, modelID, err := config.ParseModelRef(modelRef)
 	if err != nil {
 		return ""
+	}
+	if lim := e.limiter(providerID); lim.Queued() > 0 {
+		return fmt.Sprintf("queued: this server takes %d requests at a time and %d are running", lim.Limit(), lim.InFlight())
 	}
 	p, ok := e.Config.Provider[providerID]
 	if !ok || p.Type != config.TypeOpenAICompat {
