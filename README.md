@@ -102,6 +102,47 @@ path and the command runs from the working directory, with a 30 second limit.
 Custom formatters run after the built-ins, in the order written. A project's
 `yolo.json` adds to your user config. `--no-format` skips formatting for one run, and `--no-lsp` skips language-server error reports.
 
+## Skills
+
+A skill is a folder with a `SKILL.md`: YAML frontmatter with a `name` and a
+`description`, then the instructions. yolo reads the same format and folders as
+Claude Code and opencode, so existing skills work as they are.
+
+```
+.yolo/skills/release-notes/SKILL.md
+.yolo/skills/release-notes/scripts/stamp.sh   (optional bundled files)
+```
+
+```markdown
+---
+name: release-notes
+description: Write release notes in the team format. Use when asked for a changelog.
+---
+Start with "RELEASE <version>", then run scripts/stamp.sh ...
+```
+
+**Where yolo looks** (the most specific wins when names clash): `~/.config/yolo/skills`,
+`~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills`, then
+`.yolo/skills`, `.claude/skills` and `.agents/skills` in each folder from your
+home down to the working directory, then any `skills.paths` from the config.
+
+**Cheap for small models.** Only each skill's name and description go into the
+system prompt (descriptions are cut at 300 characters, the list at 8 KB). The
+model calls the `skill` tool to load the full text when a task matches, and that
+result lists the skill's bundled files, which `read_file` can open even though
+they sit outside the project (read only). You can also start a skill yourself:
+`/release-notes the 2.0 fixes`. `/skills` lists them.
+
+Frontmatter switches: `disable-model-invocation: true` hides a skill from the
+model (only you can start it), and `user-invocable: false` hides it from `/`.
+
+```json
+{"skills": {"paths": ["~/team-skills"], "disabled": ["noisy-skill"]}}
+```
+
+`"skills": false` turns them all off. A skill run through a script still goes
+through the normal bash approval.
+
 ## Language servers
 
 After each `write_file` or `edit_file` (and after the formatter), yolo asks the

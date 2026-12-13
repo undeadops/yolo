@@ -21,6 +21,7 @@ import (
 	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
+	"github.com/undeadops/yolo/internal/skills"
 	"github.com/undeadops/yolo/internal/snapshot"
 	"github.com/undeadops/yolo/internal/tools"
 )
@@ -213,11 +214,18 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	ws := *e.Workspace
 	ws.MaxOutput = hints.ToolOutputBytes
 	ws.Changes = &e.changes
+	allSkills := e.Skills()
+	modelSkills := skills.ForModel(allSkills)
+	ws.ReadRoots = skillRoots(allSkills)
 	agentTools := ws.All()
 	if e.MCP != nil {
 		agentTools = append(agentTools, e.MCP.Tools(ws.Approver, &ws)...)
 	}
 	var promptHints []string
+	if len(modelSkills) > 0 {
+		agentTools = append(agentTools, e.skillTool(modelSkills))
+		promptHints = append(promptHints, skills.Format(modelSkills))
+	}
 	if _, ok := e.consultAgent(); ok {
 		agentTools = append(agentTools, e.consultTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}))
 		promptHints = append(promptHints, consultHint)
