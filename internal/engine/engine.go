@@ -37,6 +37,7 @@ type Engine struct {
 	Workspace *tools.Workspace
 	Store     *session.Store
 	MCP       *mcp.Manager // optional; its tools join the built-in ones
+	Activity  Activity     // optional; told when turns start and end
 
 	// Models remembers what servers report about their models (context
 	// window, vision). Created on first use if nil.
@@ -100,6 +101,29 @@ func (e *Engine) ContextWindow(modelRef string) int {
 	return 0
 }
 
+// Activity is told what the engine is doing, so something outside yolo (the
+// herdr terminal multiplexer) can show it. Every method is optional to act on.
+type Activity interface {
+	Working()
+	Idle()
+	Session(sessionID, modelRef string)
+}
+
+// begin marks the engine busy and returns the function that marks it idle.
+func (e *Engine) begin() func() {
+	if e.Activity == nil {
+		return func() {}
+	}
+	e.Activity.Working()
+	return e.Activity.Idle
+}
+
+func (e *Engine) noteSession(sessionID, modelRef string) {
+	if e.Activity != nil && sessionID != "" {
+		e.Activity.Session(sessionID, modelRef)
+	}
+}
+
 // Events are optional callbacks fired while a turn runs.
 type Events struct {
 	Notice      func(text string)
@@ -125,6 +149,7 @@ type Result struct {
 
 // Run executes the turn. New messages are saved only if the turn succeeds.
 func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
+	defer e.begin()()
 	providerID, modelID, err := config.ParseModelRef(t.ModelRef)
 	if err != nil {
 		return Result{}, err
@@ -204,7 +229,11 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	if len(result.Steps) >= maxSteps && endedOnToolCalls(result) {
 		notify(ev, fmt.Sprintf("stopped after %d steps; send another message to continue", maxSteps))
 	}
-	return e.save(t, result)
+	res, err := e.save(t, result)
+	if err == nil {
+		e.noteSession(res.SessionID, t.ModelRef)
+	}
+	return res, err
 }
 
 // fitHistory drops old turns when the model's context window is known and the

@@ -140,6 +140,7 @@ func (e *Engine) shouldCompact(h liveHistory, prompt string, window int) bool {
 // Compact summarizes the older part of a session now, keeping only its newest
 // turn as it is. It backs the /compact command.
 func (e *Engine) Compact(ctx context.Context, sessionID, modelRef string, ev Events) (CompactResult, error) {
+	defer e.begin()()
 	live, err := e.loadLive(sessionID)
 	if err != nil {
 		return CompactResult{}, err

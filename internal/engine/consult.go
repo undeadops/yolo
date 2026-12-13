@@ -178,6 +178,7 @@ type ConsultResult struct {
 // command), with the conversation so far as context, and records the exchange
 // in the session so the model in use sees it on its next turn.
 func (e *Engine) Consult(ctx context.Context, sessionID, currentRef, consultRef, question string) (ConsultResult, error) {
+	defer e.begin()()
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return ConsultResult{}, fmt.Errorf("give a question to ask")
@@ -212,6 +213,7 @@ func (e *Engine) Consult(ctx context.Context, sessionID, currentRef, consultRef,
 	}
 	tokens := e.EstimateSessionTokens(id)
 	_ = e.Store.SetContextTokens(id, tokens)
+	e.noteSession(id, firstNonEmpty(currentRef, consultRef))
 	return ConsultResult{SessionID: id, Model: consultRef, Answer: answer, ContextTokens: tokens}, nil
 }
 

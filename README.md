@@ -114,6 +114,28 @@ current model is marked; `/model omlx` limits it to one provider;
   `contextTokens` drops the oldest turns from what is sent (stored history is
   untouched) and tells you when it did. `toolOutputBytes` caps each tool result.
 
+## herdr
+
+Inside a [herdr](https://herdr.dev) pane (it sets `HERDR_ENV=1`), yolo reports
+what it is doing so herdr can show the pane's state, notify you, and reopen the
+session after a restart. Nothing happens outside herdr, and a missing or failing
+herdr never slows or breaks yolo. It follows herdr's guide for agent authors:
+reports go through the herdr binary named by `HERDR_BIN_PATH`, in the
+background, with only the latest state sent.
+
+- **State:** `working` while a turn, `/compact` or `/consult` runs; `blocked`
+  (with a message such as `approve bash`) while an approval prompt or a model's
+  question waits for you, `working` again once you answer; `idle` when it is
+  ready for input.
+- **Resume:** once a session exists, herdr is given the command that reopens it,
+  `yolo --resume ID --model provider/model`, plus `--config` and `--yes` if you
+  started with them. It follows the model you switch to. The command is only
+  sent when `yolo` is on your `PATH`, and herdr 0.9.2 or later is needed to use it.
+- **Release:** quitting releases the pane.
+
+Nothing to install or configure. The implementation is written from herdr's
+published protocol, not copied from another agent.
+
 ## Releases and updating
 
 Pushing a `v*` tag runs GoReleaser (`.github/workflows/release.yml`) and

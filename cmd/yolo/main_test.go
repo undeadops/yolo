@@ -68,7 +68,7 @@ func TestStreamingToolLoop(t *testing.T) {
 
 	var out, status bytes.Buffer
 	o := options{modelRef: "fake/m", prompt: "read the file"}
-	if err := run(&out, &status, cfg, ws, store, nil, o); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, nil, o); err != nil {
 		t.Fatal(err)
 	}
 	if !sawResult {
@@ -104,11 +104,11 @@ func TestContinueSendsHistoryAndSwitchesModel(t *testing.T) {
 	cfg, ws, store := newEnv(t, srv.URL)
 	var out, status bytes.Buffer
 
-	if err := run(&out, &status, cfg, ws, store, nil, options{modelRef: "fake/first", prompt: "remember-the-walrus"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, nil, options{modelRef: "fake/first", prompt: "remember-the-walrus"}); err != nil {
 		t.Fatal(err)
 	}
 	status.Reset()
-	if err := run(&out, &status, cfg, ws, store, nil, options{resume: true, modelRef: "fake/second", prompt: "what now"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, nil, options{resume: true, modelRef: "fake/second", prompt: "what now"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(bodies) != 2 || !strings.Contains(bodies[1], "remember-the-walrus") || !strings.Contains(bodies[1], `"model":"second"`) {
@@ -132,10 +132,10 @@ func TestResumeWithoutFlagUsesSessionModelAndFreshWhenNone(t *testing.T) {
 	var out, status bytes.Buffer
 
 	// -c with nothing to resume starts a new session on the config default.
-	if err := run(&out, &status, cfg, ws, store, nil, options{resume: true, prompt: "one"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, nil, options{resume: true, prompt: "one"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(&out, &status, cfg, ws, store, nil, options{modelRef: "fake/other", prompt: "two"}); err != nil {
+	if err := run(&out, &status, cfg, ws, store, nil, nil, options{modelRef: "fake/other", prompt: "two"}); err != nil {
 		t.Fatal(err)
 	}
 	// A new run without -c is a new session and must not see earlier history.
@@ -178,5 +178,22 @@ func TestImageFlagNeedsAPrompt(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", dir)
 	if err := execute(options{configPath: cfgPath, images: stringList{"x.png"}}); err == nil || !strings.Contains(err.Error(), "--image needs a prompt") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestResumeFlagsCarryOptionsThatShapeTheSession(t *testing.T) {
+	for _, c := range []struct {
+		config string
+		yes    bool
+		want   string
+	}{
+		{"", false, ""},
+		{"/x/yolo.json", false, "--config /x/yolo.json"},
+		{"", true, "--yes"},
+		{"/x/yolo.json", true, "--config /x/yolo.json --yes"},
+	} {
+		if got := strings.Join(resumeFlags(c.config, c.yes), " "); got != c.want {
+			t.Errorf("resumeFlags(%q, %v) = %q, want %q", c.config, c.yes, got, c.want)
+		}
 	}
 }
