@@ -193,12 +193,12 @@ func (e *Engine) runSubAgent(ctx context.Context, name string, agent config.Agen
 	}
 	ctx, cancel := context.WithTimeout(ctx, delegateTimeout)
 	defer cancel()
-	a := fantasy.NewAgent(model,
+	a := fantasy.NewAgent(model, append([]fantasy.AgentOption{
 		fantasy.WithSystemPrompt(SystemPrompt(&sub, time.Now(), instructions.Format(e.Instructions()), subAgentHint(name, agent))),
 		fantasy.WithTools(subTools...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(steps)),
-	)
+	}, e.cacheOptions(providerID)...)...)
 	calls := 0
 	retries := delegateRetries
 	res, err := a.Stream(ctx, fantasy.AgentStreamCall{
