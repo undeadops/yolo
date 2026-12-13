@@ -12,6 +12,7 @@ import (
 	"charm.land/fantasy"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/tools"
 )
 
@@ -54,7 +55,7 @@ func (m *Manager) Tools(approver tools.Approver, ws *tools.Workspace) []fantasy.
 		for _, t := range s.tools {
 			out = append(out, &remoteTool{
 				name: ToolName(name, t.Name), server: name, tool: t, session: s.session,
-				trust: s.cfg.Trust, approver: approver, ws: ws, timeout: timeout,
+				trust: s.cfg.Trust && !contains(s.cfg.Ask, t.Name), approver: approver, ws: ws, timeout: timeout,
 			})
 		}
 	}
@@ -122,7 +123,7 @@ func (t *remoteTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 		if t.approver == nil {
 			return fantasy.NewTextErrorResponse("permission denied by user"), nil
 		}
-		ok, err := t.approver.Approve(ctx, "mcp:"+t.name, summarize(args))
+		ok, err := t.approver.Approve(ctx, ApprovalAction(t.server, t.tool.Name), formatArgs(args))
 		if err != nil {
 			return fantasy.ToolResponse{}, err
 		}
@@ -143,12 +144,87 @@ func (t *remoteTool) Run(ctx context.Context, call fantasy.ToolCall) (fantasy.To
 	return fantasy.NewTextResponse(text), nil
 }
 
-func summarize(args map[string]any) string {
-	b, err := json.Marshal(args)
-	if err != nil {
-		return ""
+func contains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
 	}
-	return string(b)
+	return false
+}
+
+// AlwaysAsks reports whether the config says tool of server must ask even when
+// the server is trusted. server is the name as it appears in an approval action.
+func AlwaysAsks(servers map[string]config.MCPServer, server, tool string) bool {
+	for name, cfg := range servers {
+		if strings.ReplaceAll(name, ":", "_") == server {
+			return contains(cfg.Ask, tool)
+		}
+	}
+	return false
+}
+
+// ApprovalAction is the action name an approval prompt carries for an MCP
+// tool: "mcp:SERVER:TOOL". The server is part of it so that a user can allow
+// everything from one server at once (see ServerOfAction).
+func ApprovalAction(server, tool string) string {
+	return "mcp:" + strings.ReplaceAll(server, ":", "_") + ":" + tool
+}
+
+// ParseAction splits an MCP approval action into its server and tool. Both are
+// empty for any other action.
+func ParseAction(action string) (server, tool string) {
+	rest, ok := strings.CutPrefix(action, "mcp:")
+	if !ok {
+		return "", ""
+	}
+	server, tool, found := strings.Cut(rest, ":")
+	if !found {
+		return "", ""
+	}
+	return server, tool
+}
+
+// ServerOfAction returns the server in an MCP approval action, or "" for any
+// other action.
+func ServerOfAction(action string) string {
+	server, _ := ParseAction(action)
+	return server
+}
+
+// formatArgs writes a call's arguments for a person to read: a lone string
+// argument as it is, otherwise one "name: value" per line, with multi-line
+// strings kept as lines and anything else as compact JSON.
+func formatArgs(args map[string]any) string {
+	if len(args) == 0 {
+		return "(no arguments)"
+	}
+	names := make([]string, 0, len(args))
+	for name := range args {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if text, ok := args[names[0]].(string); ok && len(names) == 1 {
+		return text
+	}
+	var b strings.Builder
+	for _, name := range names {
+		switch v := args[name].(type) {
+		case string:
+			if strings.Contains(v, "\n") {
+				fmt.Fprintf(&b, "%s:\n%s\n", name, v)
+			} else {
+				fmt.Fprintf(&b, "%s: %s\n", name, v)
+			}
+		default:
+			enc, err := json.Marshal(v)
+			if err != nil {
+				enc = []byte(fmt.Sprint(v))
+			}
+			fmt.Fprintf(&b, "%s: %s\n", name, enc)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // resultText flattens a tool result to text for the model.

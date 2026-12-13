@@ -370,7 +370,7 @@ func TestMCPToolsReachTheModelAndRun(t *testing.T) {
 	if !strings.Contains(bodies[0], `"name":"demo_shout"`) {
 		t.Fatalf("MCP tool was not offered to the model: %s", bodies[0])
 	}
-	if len(tools) != 1 || tools[0] != "demo_shout" || len(appr.asked) != 1 || appr.asked[0] != "mcp:demo_shout" {
+	if len(tools) != 1 || tools[0] != "demo_shout" || len(appr.asked) != 1 || appr.asked[0] != "mcp:demo:shout" {
 		t.Fatalf("tools=%v asked=%v", tools, appr.asked)
 	}
 	if len(bodies) != 2 || !strings.Contains(bodies[1], "SHOUTED-PINEAPPLE") {

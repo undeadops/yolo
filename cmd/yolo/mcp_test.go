@@ -1,7 +1,11 @@
 package main
 
 import (
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/undeadops/yolo/internal/config"
@@ -72,5 +76,58 @@ func TestParseAddErrors(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s: expected an error for %v", name, args)
 		}
+	}
+}
+
+func TestMCPTrustCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yolo.json")
+	if err := os.WriteFile(path, []byte(`{"mcp":{"browse":{"command":["browse","mcp"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := mcpTrust([]string{"browse", "--ask", "execute", "--ask", "eval", "--config", path}, true, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "still asks before: execute, eval") || !strings.Contains(out.String(), "/mcp reload") {
+		t.Fatalf("out = %q", out.String())
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := cfg.MCP["browse"]; !b.Trust || len(b.Ask) != 2 {
+		t.Fatalf("browse = %+v", b)
+	}
+
+	out.Reset()
+	if err := mcpTrust([]string{"--config", path, "browse"}, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := config.Load(path); cfg.MCP["browse"].Trust {
+		t.Fatal("untrust should clear trust")
+	}
+
+	for name, args := range map[string][]string{
+		"no name":      {"--config", path},
+		"unknown":      {"ghost", "--config", path},
+		"extra arg":    {"a", "b", "--config", path},
+		"unknown flag": {"browse", "--wat", "--config", path},
+	} {
+		if err := mcpTrust(args, true, io.Discard); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	if err := mcpTrust([]string{"browse", "--ask", "x", "--config", path}, false, io.Discard); err == nil {
+		t.Error("--ask makes no sense with untrust")
+	}
+}
+
+func TestParseAddAcceptsAskLists(t *testing.T) {
+	req, err := parseAdd([]string{"browse", "--trust", "--ask", "execute", "--ask=eval", "--", "browse", "mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !req.server.Trust || len(req.server.Ask) != 2 || req.server.Ask[1] != "eval" {
+		t.Fatalf("server = %+v", req.server)
 	}
 }

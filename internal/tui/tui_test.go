@@ -146,8 +146,8 @@ func TestApprovalRoundTrip(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("approval prompt never appeared")
 	}
-	if !strings.Contains(plain(m.statusLine(80)), "allow bash?") {
-		t.Fatalf("status = %q", m.statusLine(80))
+	if view := plain(m.View().Content); !strings.Contains(view, "Allow bash?") {
+		t.Fatalf("the prompt should be on screen:\n%s", view)
 	}
 	m.Update(press("a"))
 	if ok := <-result; !ok {

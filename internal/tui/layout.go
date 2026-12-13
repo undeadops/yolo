@@ -61,6 +61,9 @@ func (m *Model) View() tea.View {
 	case m.question != nil:
 		body = m.question.view(m.width, m.vp.Height())
 	}
+	if m.pending != nil { // the prompt sits just above the input, where it is noticed
+		body = withPanel(body, m.approvalPanel(m.width, m.vp.Height()))
+	}
 	var v tea.View
 	v.AltScreen = true
 	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, m.promptBox(m.width), m.statusLine(m.width)))
@@ -108,8 +111,7 @@ func (m *Model) statusLine(width int) string {
 	case m.question != nil:
 		left = warnStyle.Render("the model is asking you a question")
 	case m.pending != nil:
-		left = warnStyle.Render(truncateRunes(
-			fmt.Sprintf("allow %s? %s   [y]es [n]o [a]lways", m.pending.action, oneLine(m.pending.detail)), max(width-2, 10)))
+		left = warnStyle.Render("waiting for your answer above")
 	case m.busy():
 		left = m.spinner() + " " + boldStyle.Render("esc") + " " + dimStyle.Render("interrupt")
 	}

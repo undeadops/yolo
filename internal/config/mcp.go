@@ -36,6 +36,10 @@ type MCPServer struct {
 	Enabled *bool `json:"enabled,omitempty"`
 	// Trust skips the approval prompt for this server's tools.
 	Trust bool `json:"trust,omitempty"`
+	// Ask lists tools that still ask when the server is trusted, whether by
+	// Trust, /trust, or the "everything from this server" answer. For a browser
+	// server: trust it, but keep asking before it runs code.
+	Ask []string `json:"ask,omitempty"`
 	// Timeout is the per-request timeout in milliseconds.
 	Timeout int `json:"timeout,omitempty"`
 }
@@ -150,6 +154,51 @@ func SetMCPServer(path, name string, server MCPServer, replace bool) error {
 	}
 	servers[name] = raw
 	return writeTop(path, top, servers)
+}
+
+// SetMCPTrust changes whether a server is trusted, and which tools still ask,
+// in the config file at path, keeping every other field of the server. ask
+// replaces the server's list when non-nil. It reports whether the server was in
+// the file.
+func SetMCPTrust(path, name string, trust bool, ask []string) (bool, error) {
+	top, err := readTop(path)
+	if err != nil {
+		return false, err
+	}
+	servers, err := readServers(top)
+	if err != nil {
+		return false, err
+	}
+	raw, ok := servers[name]
+	if !ok {
+		return false, nil
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return false, fmt.Errorf("server %q: %w", name, err)
+	}
+	if trust {
+		fields["trust"] = json.RawMessage("true")
+	} else {
+		delete(fields, "trust")
+	}
+	if ask != nil {
+		if len(ask) == 0 {
+			delete(fields, "ask")
+		} else {
+			enc, err := json.Marshal(ask)
+			if err != nil {
+				return false, err
+			}
+			fields["ask"] = enc
+		}
+	}
+	updated, err := json.Marshal(fields)
+	if err != nil {
+		return false, err
+	}
+	servers[name] = updated
+	return true, writeTop(path, top, servers)
 }
 
 // RemoveMCPServer deletes a server from the config file. It reports whether

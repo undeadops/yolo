@@ -136,7 +136,7 @@ func TestToolsAreBridgedWithApproval(t *testing.T) {
 	if resp.IsError || resp.Content != "alpha: hi" {
 		t.Fatalf("resp = %+v", resp)
 	}
-	if len(appr.asked) != 1 || !strings.HasPrefix(appr.asked[0], "mcp:alpha_echo ") || !strings.Contains(appr.asked[0], `"text":"hi"`) {
+	if len(appr.asked) != 1 || !strings.HasPrefix(appr.asked[0], "mcp:alpha:echo ") || !strings.Contains(appr.asked[0], "hi") {
 		t.Fatalf("approver asked %v", appr.asked)
 	}
 
@@ -315,5 +315,91 @@ func TestAuthStoreRoundTripAndPermissions(t *testing.T) {
 	}
 	if had, _ := s.Delete("x"); had {
 		t.Fatal("already gone")
+	}
+}
+
+func TestApprovalActionsCarryTheServer(t *testing.T) {
+	for _, c := range []struct{ server, tool, action string }{
+		{"browse", "execute", "mcp:browse:execute"},
+		{"my:server", "do:it", "mcp:my_server:do:it"}, // a colon in the server name is replaced; the tool keeps its own
+	} {
+		action := ApprovalAction(c.server, c.tool)
+		if action != c.action {
+			t.Errorf("ApprovalAction(%q,%q) = %q, want %q", c.server, c.tool, action, c.action)
+		}
+		server, tool := ParseAction(action)
+		wantServer := strings.ReplaceAll(c.server, ":", "_")
+		if server != wantServer || tool != c.tool || ServerOfAction(action) != wantServer {
+			t.Errorf("ParseAction(%q) = %q, %q", action, server, tool)
+		}
+	}
+	for _, other := range []string{"bash", "write_file", "consult:claude/opus", "delegate:explorer", "mcp:", "mcp:nosecondpart", ""} {
+		if server, tool := ParseAction(other); server != "" || tool != "" || ServerOfAction(other) != "" {
+			t.Errorf("%q is not an MCP action, got %q %q", other, server, tool)
+		}
+	}
+}
+
+func TestFormatArgsReadsLikeText(t *testing.T) {
+	for name, c := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"none":             {map[string]any{}, "(no arguments)"},
+		"lone string":      {map[string]any{"code": "a\nb"}, "a\nb"},
+		"several":          {map[string]any{"url": "https://x", "n": float64(3), "deep": map[string]any{"k": "v"}}, "deep: {\"k\":\"v\"}\nn: 3\nurl: https://x"},
+		"multi-line among": {map[string]any{"a": "one", "b": "x\ny"}, "a: one\nb:\nx\ny"},
+	} {
+		if got := formatArgs(c.args); got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestAskListKeepsPromptingOnATrustedServer(t *testing.T) {
+	srv := remote()
+	srv.Trust = true
+	srv.Ask = []string{"echo"}
+	m := start(t, map[string]config.MCPServer{"alpha": srv}, Options{Transport: inMemory()})
+	appr := &recordingApprover{allow: true}
+	all := byName(m.Tools(appr, &tools.Workspace{Root: t.TempDir()}))
+
+	call(t, all["alpha_big"], `{}`)
+	if len(appr.asked) != 0 {
+		t.Fatalf("a trusted server's other tools must not ask: %v", appr.asked)
+	}
+	call(t, all["alpha_echo"], `{"text":"x"}`)
+	if len(appr.asked) != 1 || !strings.HasPrefix(appr.asked[0], "mcp:alpha:echo ") {
+		t.Fatalf("a tool on the ask list must still ask: %v", appr.asked)
+	}
+
+	if !AlwaysAsks(map[string]config.MCPServer{"alpha": srv}, "alpha", "echo") || AlwaysAsks(map[string]config.MCPServer{"alpha": srv}, "alpha", "big") || AlwaysAsks(nil, "alpha", "echo") {
+		t.Fatal("AlwaysAsks should follow the ask list")
+	}
+}
+
+func TestReloadAppliesTrustChangesWithoutReconnecting(t *testing.T) {
+	f := newFleet()
+	cfg := servers("a")
+	var current = cfg
+	m := start(t, cfg, Options{Transport: f.transport, Source: func() (map[string]config.MCPServer, error) { return current, nil }})
+	appr := &recordingApprover{allow: true}
+	call(t, byName(m.Tools(appr, &tools.Workspace{Root: t.TempDir()}))["a_echo"], `{"text":"x"}`)
+	if len(appr.asked) != 1 {
+		t.Fatal("untrusted asks")
+	}
+
+	trusted := cfg["a"]
+	trusted.Trust = true
+	current = map[string]config.MCPServer{"a": trusted}
+	if _, err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("a") != 1 {
+		t.Fatalf("a trust-only change must not reconnect (connects = %d)", f.count("a"))
+	}
+	call(t, byName(m.Tools(appr, &tools.Workspace{Root: t.TempDir()}))["a_echo"], `{"text":"x"}`)
+	if len(appr.asked) != 1 {
+		t.Fatalf("after the reload the server is trusted: %v", appr.asked)
 	}
 }
