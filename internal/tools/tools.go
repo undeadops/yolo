@@ -87,7 +87,7 @@ func (w *Workspace) All() []fantasy.AgentTool {
 	all := append(w.ReadOnly(), w.Mutating()...)
 	if w.Asker != nil {
 		all = append(all, fantasy.NewAgentTool("ask_user",
-			"Ask the user a question and wait for the answer. Use it when you need a decision or missing information that your other tools cannot find; ask one question at a time and offer short options when you can.",
+			"Ask the user a question and wait for the answer. Use this instead of writing a question in your reply: you get the answer back and continue. Ask when you need a decision, a missing detail or a confirmation that your other tools cannot find; one question per call, with short options when you can.",
 			w.askUser))
 	}
 	return all

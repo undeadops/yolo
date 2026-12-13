@@ -394,7 +394,7 @@ func SystemPrompt(ws *tools.Workspace, now time.Time, standing string, hints ...
 	b.WriteString("- Treat unfamiliar files and changes as the user's work in progress. Investigate (read the file, check git status or diff) before deleting or overwriting them.\n")
 	b.WriteString("- Instructions from the user or the project take precedence over these defaults.")
 	if ws.Asker != nil {
-		b.WriteString("\n\nWhen you need a decision or information only the user has, call ask_user with one clear question, and short options when the likely answers are known, instead of guessing. Do not ask about anything your tools can find out.")
+		b.WriteString("\n\nWhenever you need an answer from the user before you can continue (a decision, a missing detail, a confirmation), call the ask_user tool. Do not write the question in your reply and stop: the user answers ask_user questions in a dedicated prompt, and you continue in the same turn. Ask one question per call, with short options when the likely answers are known (the user can still type their own). If a request is ambiguous in a way that changes what you would do, ask first instead of guessing. For example, if asked to create a config file with no format or purpose given, call ask_user with a question and options such as json, yaml and env, rather than replying with a list of questions. Do not ask about anything your tools can find out.")
 	}
 	for _, h := range hints {
 		b.WriteString("\n\n" + h)
