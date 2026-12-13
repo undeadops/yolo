@@ -175,6 +175,15 @@ current model is marked; `/model omlx` limits it to one provider;
   one before it, within a turn, across turns and after a restart, so the server
   can reuse its work. A test sends the requests and compares them byte for byte.
   If your server still reprocesses everything, check its cache setting.
+- **Concurrency limit:** a small local server handles requests one after
+  another, so sending several at once only makes each slower (measured on oMLX:
+  one request 8.7s, two together 16.4s, three 23.4s). Requests to a local
+  (OpenAI-compatible) server are limited to 2 at a time, shared by your turn,
+  background sub-agents and consults; the rest wait their turn, and a waiting
+  turn says so (`queued: this server takes 2 requests at a time and 2 are
+  running`). Change it per provider, or use `-1` for no limit; hosted providers
+  are unlimited unless you set it:
+  `"provider": {"omlx": {"options": {"maxConcurrent": 1}}}`.
 - **Step limit:** a turn stops after 50 tool rounds (a model stuck in a loop)
   and says so.
 - **Per-model hints** in `provider.<id>.models.<model id>`:

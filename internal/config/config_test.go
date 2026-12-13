@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -201,5 +202,15 @@ func TestQuietExitSetting(t *testing.T) {
 	}
 	if cfg2, _ := Load(writeFile(t, dir, "other.json", `{}`)); cfg2.QuietExit {
 		t.Fatal("off by default")
+	}
+}
+
+func TestMaxConcurrentIsReadFromTheProviderOptions(t *testing.T) {
+	var c Config
+	if err := json.Unmarshal([]byte(`{"provider":{"omlx":{"type":"openai-compat","options":{"baseURL":"http://x/v1","maxConcurrent":1}}}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Provider["omlx"].Options.MaxConcurrent; got != 1 {
+		t.Fatalf("maxConcurrent = %d", got)
 	}
 }

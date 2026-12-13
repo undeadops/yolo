@@ -34,7 +34,7 @@ func TestDiscoverModelsSendsKey(t *testing.T) {
 }
 
 func TestNewRejectsUnknownType(t *testing.T) {
-	if _, err := New(config.Provider{Type: "nope"}); err == nil {
+	if _, err := New(config.Provider{Type: "nope"}, nil); err == nil {
 		t.Fatal("expected error")
 	}
 }

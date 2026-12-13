@@ -94,6 +94,10 @@ type Provider struct {
 type Options struct {
 	BaseURL string `json:"baseURL"`
 	APIKey  string `json:"apiKey"`
+	// MaxConcurrent is how many requests to send this provider at once; the
+	// rest wait. Zero means the default: 2 for OpenAI-compatible (local)
+	// servers, unlimited for the rest. A negative number means unlimited.
+	MaxConcurrent int `json:"maxConcurrent"`
 }
 
 // Model holds optional per-model hints. Zero values mean "use the default".

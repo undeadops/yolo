@@ -43,6 +43,9 @@ type Engine struct {
 
 	board jobBoard // background sub-agents
 
+	limitMu  sync.Mutex
+	limiters map[string]*provider.Limiter // per provider id; nil entries mean no limit
+
 	// Models remembers what servers report about their models (context
 	// window, vision). Created on first use if nil.
 	Models *provider.Catalog
@@ -319,7 +322,7 @@ func (e *Engine) languageModel(ctx context.Context, modelRef string) (fantasy.La
 	if !ok {
 		return nil, fmt.Errorf("unknown provider %q", providerID)
 	}
-	p, err := provider.New(pcfg)
+	p, err := provider.New(pcfg, e.limiter(providerID))
 	if err != nil {
 		return nil, err
 	}
