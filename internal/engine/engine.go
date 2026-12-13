@@ -21,6 +21,7 @@ import (
 	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/provider"
 	"github.com/undeadops/yolo/internal/session"
+	"github.com/undeadops/yolo/internal/snapshot"
 	"github.com/undeadops/yolo/internal/tools"
 )
 
@@ -42,6 +43,9 @@ type Engine struct {
 	AgentDone func()
 
 	board jobBoard // background sub-agents
+
+	// changes records the files the tools change, so a turn can be undone.
+	changes snapshot.Recorder
 
 	limitMu  sync.Mutex
 	limiters map[string]*provider.Limiter // per provider id; nil entries mean no limit
@@ -208,6 +212,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 	}
 	ws := *e.Workspace
 	ws.MaxOutput = hints.ToolOutputBytes
+	ws.Changes = &e.changes
 	agentTools := ws.All()
 	if e.MCP != nil {
 		agentTools = append(agentTools, e.MCP.Tools(ws.Approver, &ws)...)
@@ -283,6 +288,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		waiting(false) // the request failed or was cancelled before any reply
 	}
 	if err != nil {
+		e.keepChanges(t.SessionID) // a cancelled turn may already have edited files
 		return Result{SessionID: t.SessionID}, err
 	}
 	if len(result.Steps) >= maxSteps && endedOnToolCalls(result) {
@@ -293,6 +299,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		injected = steer.done
 	}
 	res, err := e.save(t, result, injected)
+	e.keepChanges(res.SessionID)
 	if err == nil {
 		e.noteSession(res.SessionID, t.ModelRef)
 	}

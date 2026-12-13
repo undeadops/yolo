@@ -73,11 +73,14 @@ func (w *Workspace) writeFile(ctx context.Context, in writeInput, _ fantasy.Tool
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
+	w.recordBefore(path)
 	if err := os.WriteFile(path, []byte(in.Content), 0o644); err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
 	w.Seen.add(path)
-	return fantasy.NewTextResponse("wrote " + in.Path + w.formatted(ctx, path)), nil
+	note := w.formatted(ctx, path)
+	w.recordAfter(path)
+	return fantasy.NewTextResponse("wrote " + in.Path + note), nil
 }
 
 type editInput struct {
@@ -113,11 +116,14 @@ func (w *Workspace) editFile(ctx context.Context, in editInput, _ fantasy.ToolCa
 		return denied(), nil
 	}
 	updated := strings.Replace(string(data), in.OldString, in.NewString, 1)
+	w.recordBefore(path)
 	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
 		return fantasy.NewTextErrorResponse(err.Error()), nil
 	}
 	w.Seen.add(path)
-	return fantasy.NewTextResponse("edited " + in.Path + w.formatted(ctx, path)), nil
+	note := w.formatted(ctx, path)
+	w.recordAfter(path)
+	return fantasy.NewTextResponse("edited " + in.Path + note), nil
 }
 
 type listInput struct {

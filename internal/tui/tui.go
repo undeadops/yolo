@@ -53,6 +53,7 @@ type Model struct {
 
 	sessionID string
 	modelRef  string
+	undoNote  string // told to the model with the next prompt after /undo or /redo
 
 	blocks   []block
 	vp       viewport.Model
@@ -783,7 +784,7 @@ func (m *Model) submit() tea.Cmd {
 func (m *Model) startTurn(prompt string, images []fantasy.FilePart) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
-	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: prompt, Images: images, Steer: &m.steer}
+	turn := engine.Turn{SessionID: m.sessionID, ModelRef: m.modelRef, Prompt: m.withUndoNote(prompt), Images: images, Steer: &m.steer}
 	m.running = true
 	send := m.send
 	run := func() tea.Msg {
@@ -815,6 +816,7 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/new":
 		m.eng.CancelAgents()
 		m.history.reset()
+		m.undoNote = ""
 		m.sessionID, m.blocks, m.ctxTokens = "", nil, 0
 		m.notice("new session")
 	case "/model":
@@ -833,12 +835,16 @@ func (m *Model) command(line string) tea.Cmd {
 		m.trustCommand(arg)
 	case "/image":
 		return m.imageCommand(arg)
+	case "/undo":
+		m.undoCommand(false, arg)
+	case "/redo":
+		m.undoCommand(true, arg)
 	case "/sessions":
 		m.listSessions()
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /consult [model] Q  /agents  /trust [SERVER|clear]  /image PATH  /mcp [reload|NAME]  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /undo  /redo  /consult [model] Q  /agents  /trust [SERVER|clear]  /image PATH  /mcp [reload|NAME]  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
 	}
 	return nil
