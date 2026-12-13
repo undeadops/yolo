@@ -19,14 +19,12 @@ import (
 type fleet struct {
 	mu       sync.Mutex
 	servers  map[string]*mcpsdk.Server
-	sessions map[string]*mcpsdk.ServerSession
 	connects map[string]int
 	failing  map[string]bool
 }
 
 func newFleet() *fleet {
-	return &fleet{servers: map[string]*mcpsdk.Server{}, sessions: map[string]*mcpsdk.ServerSession{},
-		connects: map[string]int{}, failing: map[string]bool{}}
+	return &fleet{servers: map[string]*mcpsdk.Server{}, connects: map[string]int{}, failing: map[string]bool{}}
 }
 
 func (f *fleet) transport(name string, _ config.MCPServer) (mcpsdk.Transport, error) {
@@ -38,11 +36,10 @@ func (f *fleet) transport(name string, _ config.MCPServer) (mcpsdk.Transport, er
 	}
 	client, server := mcpsdk.NewInMemoryTransports()
 	srv := newFakeServer(name + ": ")
-	session, err := srv.Connect(context.Background(), server, nil)
-	if err != nil {
+	if _, err := srv.Connect(context.Background(), server, nil); err != nil {
 		return nil, err
 	}
-	f.servers[name], f.sessions[name] = srv, session
+	f.servers[name] = srv
 	return client, nil
 }
 
@@ -58,11 +55,16 @@ func (f *fleet) server(name string) *mcpsdk.Server {
 	return f.servers[name]
 }
 
-func (f *fleet) drop(name string) {
-	f.mu.Lock()
-	session := f.sessions[name]
-	f.mu.Unlock()
-	session.Close()
+// dropConnection simulates a lost connection by closing the client end, which
+// is what a dying transport looks like to the manager. It must not close the
+// server end instead: ServerSession.Close can deadlock inside the SDK's
+// in-memory transport when the process has a single CPU, which is what made
+// this test hang on small CI machines.
+func dropConnection(m *Manager, name string) {
+	m.mu.Lock()
+	session := m.servers[name].session
+	m.mu.Unlock()
+	go session.Close()
 }
 
 func (f *fleet) setFailing(name string, v bool) {
@@ -153,7 +155,7 @@ func TestDroppedConnectionIsReportedAndRestartRecovers(t *testing.T) {
 	if up, total := m.Counts(); up != 2 || total != 2 {
 		t.Fatalf("counts = %d/%d", up, total)
 	}
-	f.drop("a")
+	dropConnection(m, "a")
 	eventually(t, "the drop to be noticed", func() bool { return statusOf(m, "a").State == StateFailed })
 	if st := statusOf(m, "a"); !strings.Contains(st.Err, "connection lost") || st.Tools != 0 {
 		t.Fatalf("status = %+v", st)
