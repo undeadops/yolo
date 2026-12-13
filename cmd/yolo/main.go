@@ -18,6 +18,7 @@ import (
 	"github.com/undeadops/yolo/internal/formatter"
 	"github.com/undeadops/yolo/internal/herdr"
 	"github.com/undeadops/yolo/internal/imageprep"
+	"github.com/undeadops/yolo/internal/lsp"
 	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/permission"
 	"github.com/undeadops/yolo/internal/provider"
@@ -36,6 +37,7 @@ type options struct {
 	sessionID  string
 	yes        bool
 	noFormat   bool
+	noLSP      bool
 	explicit   string // --config as given, for the resume command
 	images     stringList
 	prompt     string
@@ -74,6 +76,7 @@ func main() {
 	flag.StringVar(&o.sessionID, "resume", "", "resume the session with this id")
 	flag.BoolVar(&o.yes, "yes", false, "approve every write and shell command without asking")
 	flag.BoolVar(&o.noFormat, "no-format", false, "do not run formatters on files yolo writes")
+	flag.BoolVar(&o.noLSP, "no-lsp", false, "do not ask language servers for errors after edits")
 	flag.Var(&o.images, "image", "attach an image file to the prompt (repeatable; needs a prompt and a vision model)")
 	flag.Parse()
 	o.prompt = flag.Arg(0)
@@ -159,6 +162,12 @@ func execute(o options) error {
 	if !o.noFormat {
 		if f := formatter.New(cfg.Formatter, root); f != nil { // nil when "formatter": false
 			ws.Formatter = f
+		}
+	}
+	if !o.noLSP {
+		if l := lsp.New(cfg.LSP, root); l != nil { // nil when "lsp": false
+			ws.Diagnostics = l
+			defer l.Close()
 		}
 	}
 	mgr := startMCP(context.Background(), cfg, func() (map[string]config.MCPServer, error) {

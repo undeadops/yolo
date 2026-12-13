@@ -100,7 +100,40 @@ entry named after a built-in overrides its `command`, `extensions` or
 Commands are argument arrays, not shell strings; `$FILE` is the file's absolute
 path and the command runs from the working directory, with a 30 second limit.
 Custom formatters run after the built-ins, in the order written. A project's
-`yolo.json` adds to your user config. `--no-format` skips formatting for one run.
+`yolo.json` adds to your user config. `--no-format` skips formatting for one run, and `--no-lsp` skips language-server error reports.
+
+## Language servers
+
+After each `write_file` or `edit_file` (and after the formatter), yolo asks the
+project's language server about the file and appends any **errors** to the tool
+result, so the model fixes type and compile errors in the same turn instead of
+finding them later. Warnings and hints are left out to save context, and at most
+10 errors are listed.
+
+Built in, used when the program is on your `PATH` and a project marker is found
+between the file and the workspace root:
+
+| server | program | files | project marker |
+|---|---|---|---|
+| `gopls` | `gopls` | `.go` | `go.work`, `go.mod` |
+| `typescript` | `typescript-language-server --stdio` | `.ts .tsx .js .jsx .mjs .cjs .mts .cts` | `tsconfig.json`, `jsconfig.json`, `package.json` |
+| `pyright` | `pyright-langserver --stdio` | `.py .pyi` | `pyrightconfig.json`, `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt` |
+| `rust-analyzer` | `rust-analyzer` | `.rs` | `Cargo.toml` |
+
+Servers start on the first matching edit and stay up until yolo exits. If a
+server is missing, slow (6 seconds per edit) or crashes, the edit goes through
+with no report. Turn it all off with `--no-lsp` or `"lsp": false`; change or add
+servers in the config:
+
+```json
+{
+  "lsp": {
+    "gopls": {"disabled": true},
+    "pyright": {"command": ["basedpyright-langserver", "--stdio"]},
+    "zls": {"command": ["zls"], "extensions": [".zig"], "rootMarkers": ["build.zig"]}
+  }
+}
+```
 
 ## Sessions
 
