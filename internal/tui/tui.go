@@ -302,6 +302,45 @@ func (m *Model) consultCommand(arg string) tea.Cmd {
 	return tea.Batch(run, tick())
 }
 
+// agentsCommand lists the configured consultant and sub-agents.
+func (m *Model) agentsCommand() {
+	agents := m.eng.Config.Agents
+	if len(agents) == 0 {
+		m.notice(`no agents configured. Add some to the config, for example "agents": {"consult": {"model": "claude/claude-opus-5-5"}, "explorer": {"model": "omlx/gemma-4-26B-A4B-it-MLX-5bit", "description": "finds code"}}`)
+		return
+	}
+	names := make([]string, 0, len(agents))
+	for name := range agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	lines := make([]string, len(names))
+	for i, name := range names {
+		a := agents[name]
+		line := name + " → " + a.Model
+		if name != config.ConsultAgent {
+			if a.Tools == config.ToolsAll {
+				line += " · read/write/shell"
+			} else {
+				line += " · read-only"
+			}
+		}
+		switch {
+		case a.Trust:
+			line += " · trusted"
+		case engine.NeedsApproval(a, m.modelRef):
+			line += " · asks first"
+		default:
+			line += " · same provider, no prompt"
+		}
+		if a.Description != "" {
+			line += " · " + a.Description
+		}
+		lines[i] = line
+	}
+	m.notice("Agents\n" + strings.Join(lines, "\n"))
+}
+
 // splitConsultArgs reads an optional leading provider/model from /consult
 // arguments. Without one the configured consultant is used.
 func (m *Model) splitConsultArgs(arg string) (model, question string) {
@@ -532,6 +571,8 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.compactCommand()
 	case "/consult":
 		return m.consultCommand(arg)
+	case "/agents":
+		m.agentsCommand()
 	case "/image":
 		return m.imageCommand(arg)
 	case "/sessions":
@@ -539,7 +580,7 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /consult [model] Q  /image PATH  /mcp [reload|NAME]  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /consult [model] Q  /agents  /image PATH  /mcp [reload|NAME]  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
 	}
 	return nil

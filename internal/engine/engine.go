@@ -171,6 +171,10 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		agentTools = append(agentTools, e.consultTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}))
 		promptHints = append(promptHints, consultHint)
 	}
+	if len(e.delegates()) > 0 {
+		agentTools = append(agentTools, e.delegateTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}, ev))
+		promptHints = append(promptHints, e.delegateHint())
+	}
 	agent := fantasy.NewAgent(model,
 		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()), promptHints...)),
 		fantasy.WithTools(agentTools...),

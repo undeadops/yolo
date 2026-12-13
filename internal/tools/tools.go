@@ -61,17 +61,30 @@ func (s *SeenFiles) has(path string) bool {
 	return s.paths[path]
 }
 
-// All returns every tool bound to the workspace.
-func (w *Workspace) All() []fantasy.AgentTool {
-	all := []fantasy.AgentTool{
+// ReadOnly returns the tools that only look: reading files, listing
+// directories, and searching. Sub-agents start with these.
+func (w *Workspace) ReadOnly() []fantasy.AgentTool {
+	return []fantasy.AgentTool{
 		fantasy.NewParallelAgentTool("read_file", "Read a text file. Optional offset/limit select lines (1-based).", w.readFile),
-		fantasy.NewAgentTool("write_file", "Create or overwrite a file with the given content.", w.writeFile),
-		fantasy.NewAgentTool("edit_file", "Replace one exact occurrence of old_string with new_string in a file.", w.editFile),
 		fantasy.NewParallelAgentTool("list_dir", "List the entries of one directory; subdirectories end with /. Use this to see a project's layout.", w.listDir),
 		fantasy.NewParallelAgentTool("glob", "List files matching a glob such as *.go or internal/**/*.go.", w.glob),
 		fantasy.NewParallelAgentTool("grep", "Search file contents with a regular expression.", w.grep),
+	}
+}
+
+// Mutating returns the tools that change things: writing, editing, and shell
+// commands. Each asks the Approver first.
+func (w *Workspace) Mutating() []fantasy.AgentTool {
+	return []fantasy.AgentTool{
+		fantasy.NewAgentTool("write_file", "Create or overwrite a file with the given content.", w.writeFile),
+		fantasy.NewAgentTool("edit_file", "Replace one exact occurrence of old_string with new_string in a file.", w.editFile),
 		fantasy.NewAgentTool("bash", "Run a shell command in the workspace root.", w.bash),
 	}
+}
+
+// All returns every tool bound to the workspace.
+func (w *Workspace) All() []fantasy.AgentTool {
+	all := append(w.ReadOnly(), w.Mutating()...)
 	if w.Asker != nil {
 		all = append(all, fantasy.NewAgentTool("ask_user",
 			"Ask the user a question and wait for the answer. Use it when you need a decision or missing information that your other tools cannot find; ask one question at a time and offer short options when you can.",
