@@ -117,6 +117,17 @@ from a cancelled turn is saved), `pgup`/`pgdn` scroll, `ctrl+t` (or `/tools`)
 shows or hides each tool call, `ctrl+c` quits. Write
 and shell approvals appear in the status line: `y`, `n`, or `a` for always.
 
+**Input history:** `up` at the top of the prompt box recalls your previous
+inputs (slash commands too), `down` steps forward again and ends back at what
+you were typing. In a multi-line input the arrows move the cursor first and
+recall only from the top or bottom row. It keeps the last 25 inputs of the
+session; `"historySize": 50` changes that and `-1` turns it off. A resumed
+session (`--resume`, `/resume`) brings its earlier inputs back, since yolo
+already stores them; `/new` starts empty. Large pastes come back as their
+placeholder with the text intact; images are not recalled. Nothing is written to
+a separate history file, so a token you pasted into one session does not end up
+in a plain file or turn up in another project.
+
 Tool calls are collapsed to `+ N tools` (`⋮` while running) and answers are
 rendered as markdown. The status bar shows a working indicator with
 `esc interrupt`, and the context size (`64.3K (32%)`). The window is read from

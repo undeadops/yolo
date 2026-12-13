@@ -57,6 +57,7 @@ type Model struct {
 	blocks   []block
 	vp       viewport.Model
 	input    textarea.Model
+	history  inputHistory // inputs the up arrow recalls
 	width    int
 	height   int
 	ready    bool
@@ -120,10 +121,12 @@ func New(eng *engine.Engine, sessionID, modelRef string) *Model {
 		modelRef:  modelRef,
 		vp:        viewport.New(),
 		input:     ta,
+		history:   inputHistory{limit: historyLimit(eng.Config.HistorySize)},
 	}
 	if sessionID != "" {
 		if msgs, err := eng.Store.Messages(sessionID); err == nil {
 			m.blocks = fromMessages(msgs)
+			m.history.seed(userPrompts(msgs))
 		}
 		m.ctxTokens = eng.EstimateSessionTokens(sessionID)
 	}
@@ -311,12 +314,64 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+t":
 		m.toggleTools()
 		return m, nil
+	case "up":
+		if m.recallBack() {
+			return m, nil
+		}
+	case "down":
+		if m.recallForward() {
+			return m, nil
+		}
 	case "enter":
 		return m, m.submit()
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
+}
+
+// onFirstRow and onLastRow say whether the cursor is on the top or bottom row
+// of what is shown, so the arrow keys move through history only when they have
+// nowhere left to go in the text.
+func (m *Model) onFirstRow() bool {
+	return m.input.Line() == 0 && m.input.LineInfo().RowOffset == 0
+}
+
+func (m *Model) onLastRow() bool {
+	info := m.input.LineInfo()
+	return m.input.Line() == m.input.LineCount()-1 && info.RowOffset >= info.Height-1
+}
+
+// recallBack shows the previous input when the cursor is at the top.
+func (m *Model) recallBack() bool {
+	if !m.onFirstRow() {
+		return false
+	}
+	e, ok := m.history.back(m.pastes.entryFor(m.input.Value()))
+	if !ok {
+		return false
+	}
+	m.showEntry(e)
+	m.input.MoveToBegin() // so another up keeps going back through a multi-line input
+	return true
+}
+
+// recallForward shows the next input, ending with what was being typed.
+func (m *Model) recallForward() bool {
+	if !m.onLastRow() {
+		return false
+	}
+	e, ok := m.history.forward()
+	if !ok {
+		return false
+	}
+	m.showEntry(e)
+	m.input.MoveToEnd()
+	return true
+}
+
+func (m *Model) showEntry(e histEntry) {
+	m.input.SetValue(m.pastes.restore(e))
 }
 
 // consultCommand handles /consult [provider/model] QUESTION: it asks another
@@ -676,6 +731,7 @@ func (m *Model) submit() tea.Cmd {
 		return nil
 	}
 	if strings.HasPrefix(text, "/") {
+		m.history.add(histEntry{text: text})
 		m.input.Reset()
 		return m.command(text)
 	}
@@ -690,6 +746,7 @@ func (m *Model) submit() tea.Cmd {
 			return nil
 		}
 	}
+	m.history.add(m.pastes.entryFor(text))
 	m.input.Reset()
 	m.blocks = append(m.blocks, block{kind: blockUser, text: text})
 	m.refresh()
@@ -731,6 +788,7 @@ func (m *Model) command(line string) tea.Cmd {
 		return tea.Quit
 	case "/new":
 		m.eng.CancelAgents()
+		m.history.reset()
 		m.sessionID, m.blocks, m.ctxTokens = "", nil, 0
 		m.notice("new session")
 	case "/model":
@@ -864,6 +922,7 @@ func (m *Model) resume(id string) {
 	m.sessionID = info.ID
 	m.selectModel(info.Model)
 	m.blocks = fromMessages(history)
+	m.history.seed(userPrompts(history))
 	m.ctxTokens = m.eng.EstimateSessionTokens(info.ID)
 	m.notice(fmt.Sprintf("resumed %s on %s", info.ID, info.Model))
 }

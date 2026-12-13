@@ -27,6 +27,9 @@ type Config struct {
 	Formatter FormatterConfig `json:"formatter"`
 	// QuietExit turns off the banner shown when the UI closes.
 	QuietExit bool `json:"quietExit"`
+	// HistorySize is how many past inputs the up arrow recalls. Zero means 25,
+	// a negative number turns it off.
+	HistorySize int `json:"historySize"`
 }
 
 // ConsultAgent is the name under agents that the consult tool and /consult use.
@@ -162,6 +165,9 @@ func mergeFile(cfg *Config, path string, required bool) error {
 	cfg.Formatter.merge(next.Formatter)
 	if next.QuietExit {
 		cfg.QuietExit = true
+	}
+	if next.HistorySize != 0 {
+		cfg.HistorySize = next.HistorySize
 	}
 	if next.Compact != (Compaction{}) {
 		cfg.Compact = next.Compact
