@@ -153,15 +153,19 @@ func TestDelegateRoundTrip(t *testing.T) {
 	withAgent(eng, "explorer", sub, config.Agent{Prompt: "Be brief."})
 	eng.Config.Agents[config.ConsultAgent] = config.Agent{Model: "sub/oracle"}
 
+	var mu sync.Mutex
 	var events []string
 	var notices []string
 	_, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "find the secret"}, Events{
-		ToolCall: func(n, in string) { events = append(events, n) },
-		Notice:   func(s string) { notices = append(notices, s) },
+		ToolCall: func(n, in string) { mu.Lock(); events = append(events, n); mu.Unlock() },
+		Notice:   func(s string) { mu.Lock(); notices = append(notices, s); mu.Unlock() },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	settle(t, eng)
+	mu.Lock()
+	defer mu.Unlock()
 
 	reqs := sub.requests()
 	if len(reqs) != 2 {
@@ -182,9 +186,15 @@ func TestDelegateRoundTrip(t *testing.T) {
 		t.Fatal("the sub-agent should have seen the file it read")
 	}
 
-	last := bodies[len(bodies)-1]
-	if !strings.Contains(last, "Report from explorer (sub/worker)") || !strings.Contains(last, "pineapple-42.") {
-		t.Fatalf("the report must go back to the model: %.400s", last)
+	if last := bodies[len(bodies)-1]; !strings.Contains(last, "Started explorer") || !strings.Contains(last, "job1") {
+		t.Fatalf("delegate returns at once with the job id: %.400s", last)
+	}
+	report, ok := eng.TakeReports()
+	if !ok || !strings.Contains(report, "[job1: explorer]") || !strings.Contains(report, "Report from explorer (sub/worker)") || !strings.Contains(report, "pineapple-42.") {
+		t.Fatalf("the report waits for the model: %q", report)
+	}
+	if _, again := eng.TakeReports(); again {
+		t.Fatal("a report is delivered once")
 	}
 	if len(appr.asked) != 1 || appr.asked[0].action != "delegate:explorer" || !strings.Contains(appr.asked[0].detail, "read-only tools") {
 		t.Fatalf("approval = %+v", appr.asked)
@@ -322,8 +332,8 @@ func TestSubAgentStepCap(t *testing.T) {
 	if n := len(sub.requests()); n != 3 {
 		t.Fatalf("the sub-agent ran %d steps, want 3", n)
 	}
-	if last := bodies[len(bodies)-1]; !strings.Contains(last, "stopped after 3 steps") {
-		t.Fatalf("the report should say it was cut off: %.300s", last)
+	if report, _ := eng.TakeReports(); !strings.Contains(report, "stopped after 3 steps") {
+		t.Fatalf("the report should say it was cut off: %.300s", report)
 	}
 }
 
@@ -377,7 +387,8 @@ func TestSubAgentFailureIsAToolError(t *testing.T) {
 	sub := newScripted(t, fail)
 	withAgent(eng, "flaky", sub, config.Agent{Trust: true})
 	runTurn(t, eng, "go")
-	if last := bodies[len(bodies)-1]; !strings.Contains(last, "the flaky agent failed") {
-		t.Fatalf("the model should learn it failed: %.300s", last)
+	report, _ := eng.TakeReports()
+	if !strings.Contains(report, "the flaky agent failed") || !strings.Contains(report, "[job1: flaky, failed]") {
+		t.Fatalf("the model should learn it failed: %.300s", report)
 	}
 }

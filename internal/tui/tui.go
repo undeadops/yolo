@@ -61,7 +61,8 @@ type Model struct {
 	height   int
 	ready    bool
 	cancel   context.CancelFunc
-	pending  *approvalMsg
+	pending  *approvalMsg  // the approval being asked now
+	queued   []approvalMsg // others waiting behind it, from sub-agents running at the same time
 	picker   *picker
 	question *questionState
 
@@ -86,6 +87,7 @@ func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) (Exit, err
 	p := tea.NewProgram(m)
 	a.Bind(p.Send)
 	m.send = p.Send
+	eng.AgentDone = func() { p.Send(agentDoneMsg{}) }
 	m.appr = a
 	a.SetAlwaysAsk(func(server, tool string) bool { return mcp.AlwaysAsks(eng.Config.MCP, server, tool) })
 	eng.Models.SetOnUpdate(func() { p.Send(infoMsg{}) }) // redraw, and resolve vision, when an answer arrives
@@ -199,7 +201,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.resolveVision()
 		}
 	case approvalMsg:
-		m.pending = &msg
+		if m.pending == nil {
+			m.pending = &msg
+		} else {
+			m.queued = append(m.queued, msg)
+		}
+	case agentDoneMsg:
+		return m, m.followUp()
 	case askMsg:
 		m.question = newQuestion(msg)
 		m.input.Reset()
@@ -243,7 +251,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		m.cancel = nil
 		m.waitingAt = time.Time{}
-		m.pending = nil
 		m.question = nil
 		if msg.sessionID != "" {
 			m.sessionID = msg.sessionID
@@ -257,6 +264,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice("cancelled (nothing from this turn was saved)")
 		}
 		m.refresh()
+		return m, m.followUp() // agents may have finished during the turn
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
@@ -277,14 +285,12 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		if m.busy() {
-			m.cancel()
+			m.interrupt()
 			return m, nil
 		}
 		return m, tea.Quit
 	case "esc":
-		if m.busy() {
-			m.cancel()
-		}
+		m.interrupt()
 		return m, nil
 	case "pgup", "pgdown":
 		var cmd tea.Cmd
@@ -534,6 +540,11 @@ func (m *Model) answerApproval(k string) tea.Cmd {
 	}
 	m.pending.reply <- ans
 	m.pending = nil
+	if len(m.queued) > 0 {
+		next := m.queued[0]
+		m.queued = m.queued[1:]
+		m.pending = &next
+	}
 	return nil
 }
 
@@ -712,6 +723,7 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/quit", "/exit":
 		return tea.Quit
 	case "/new":
+		m.eng.CancelAgents()
 		m.sessionID, m.blocks, m.ctxTokens = "", nil, 0
 		m.notice("new session")
 	case "/model":

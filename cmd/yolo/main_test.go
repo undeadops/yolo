@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/png"
@@ -11,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/session"
@@ -236,3 +239,63 @@ func TestResumeCommandAndFarewell(t *testing.T) {
 		t.Fatal("an unknown session shows no session line")
 	}
 }
+
+// A one-shot run that delegates and ends its turn without waiting still gets
+// the sub-agent's report: yolo waits for it and sends it back as a follow-up.
+func TestOneShotSendsBackgroundReportsBackToTheModel(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		body := string(raw)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		say := func(s string) {
+			sse(w, fmt.Sprintf(`{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, s))
+		}
+		switch {
+		case strings.Contains(body, "sub-agent named"):
+			time.Sleep(150 * time.Millisecond)
+			say("the answer is 42")
+		case strings.Contains(body, "Background agents finished"):
+			say("the sub-agent says 42")
+		case strings.Contains(body, `"role":"tool"`):
+			say("started, will report later")
+		default:
+			sse(w,
+				`{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"delegate","arguments":"{\"task\":\"find it\"}"}}]}}]}`,
+				`{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			)
+		}
+	}))
+	defer srv.Close()
+	cfg, ws, store := newEnv(t, srv.URL)
+	cfg.Agents = map[string]config.Agent{"finder": {Model: "fake/other", Trust: true}}
+	ws.Approver = allowAll{}
+
+	var out, status bytes.Buffer
+	if err := run(&out, &status, cfg, ws, store, nil, nil, options{modelRef: "fake/m", prompt: "find it"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "started, will report later") || !strings.Contains(got, "the sub-agent says 42") {
+		t.Fatalf("both turns should be printed: %q", got)
+	}
+	if !strings.Contains(status.String(), "background agents finished") {
+		t.Fatalf("status = %q", status.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	last := bodies[len(bodies)-1]
+	if !strings.Contains(last, "the answer is 42") || !strings.Contains(last, "find it") {
+		t.Fatalf("the follow-up carries the report and keeps the session: %.400s", last)
+	}
+}
+
+type allowAll struct{}
+
+func (allowAll) Approve(context.Context, string, string) (bool, error) { return true, nil }
