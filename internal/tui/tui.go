@@ -83,6 +83,8 @@ type Model struct {
 	waitHint  string    // the server's explanation for a slow wait, if it gave one
 	now       func() time.Time
 	ctxTokens int
+
+	slashCmd *slashState // open slash-command popup above input (nil = closed)
 }
 
 // Run starts the TUI and blocks until it exits, then reports the session it
@@ -301,6 +303,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.pending != nil {
 		return m, m.answerApproval(msg.String())
 	}
+	if m.slashCmd != nil {
+		return m, m.slashKeyDown(msg)
+	}
 	switch msg.String() {
 	case "ctrl+c":
 		if m.busy() {
@@ -346,6 +351,12 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		return m, m.submit()
+	}
+	// Intercept '/' typed in an empty input: show the command popup.
+	text := msg.String()
+	if text == "/" && m.input.Value() == "" {
+		m.showSlashPopup()
+		return m, nil
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
