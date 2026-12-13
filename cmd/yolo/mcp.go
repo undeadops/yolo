@@ -18,6 +18,8 @@ const mcpUsage = `usage:
   yolo mcp add [flags] NAME -- COMMAND [ARGS...]   add a local (stdio) server
   yolo mcp list                              show servers and whether they connect
   yolo mcp get NAME                          details: transport, auth, tools
+  yolo mcp trust NAME [--ask TOOL]...        stop asking before this server's tools run
+  yolo mcp untrust NAME                      ask again
   yolo mcp remove NAME                       remove a server
   yolo mcp auth NAME                         log in to a server that uses OAuth
   yolo mcp logout NAME                       forget a server's saved login
@@ -27,6 +29,7 @@ add flags:
   -H, --header "Name: value" add a request header (repeatable); ${VAR} reads the environment
   -e, --env KEY=VALUE        environment for a local server (repeatable)
       --trust                skip the approval prompt for this server's tools
+      --ask TOOL             a tool that still asks on a trusted server (repeatable)
       --no-oauth             never start an OAuth login for this server
       --client-id ID         pre-registered OAuth client (with --client-secret, --scope)
       --timeout MS           per-request timeout in milliseconds
@@ -49,6 +52,10 @@ func runMCP(args []string, stdout, stderr io.Writer) error {
 		return mcpAdd(rest, stdout)
 	case "remove", "rm":
 		return mcpRemove(rest, stdout)
+	case "trust":
+		return mcpTrust(rest, true, stdout)
+	case "untrust":
+		return mcpTrust(rest, false, stdout)
 	case "list", "ls":
 		return mcpList(stdout)
 	case "get", "show":
@@ -138,6 +145,10 @@ func parseAdd(args []string) (addRequest, error) {
 			}
 		case "--trust":
 			req.server.Trust = true
+		case "--ask":
+			if v, err = value(); err == nil {
+				req.server.Ask = append(req.server.Ask, v)
+			}
 		case "--no-oauth":
 			oauth.Disabled, oauthSet = true, true
 		case "--client-id":
@@ -229,6 +240,55 @@ func mcpAdd(args []string, out io.Writer) error {
 	if req.server.Type == config.MCPRemote && (req.server.OAuth == nil || !req.server.OAuth.Disabled) {
 		fmt.Fprintf(out, "if it needs a login, run: yolo mcp auth %s\n", req.name)
 	}
+	return nil
+}
+
+// mcpTrust handles `yolo mcp trust|untrust NAME`.
+func mcpTrust(args []string, trust bool, out io.Writer) error {
+	var name, path string
+	var ask []string
+	project := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--project":
+			project = true
+		case a == "--config" && i+1 < len(args):
+			i++
+			path = args[i]
+		case a == "--ask" && i+1 < len(args) && trust:
+			i++
+			ask = append(ask, args[i])
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown flag %s", a)
+		case name == "":
+			name = a
+		default:
+			return errors.New("usage: yolo mcp trust NAME [--ask TOOL]... | yolo mcp untrust NAME")
+		}
+	}
+	if name == "" {
+		return errors.New("usage: yolo mcp trust NAME [--ask TOOL]... | yolo mcp untrust NAME")
+	}
+	path, err := configTarget(project, path)
+	if err != nil {
+		return err
+	}
+	found, err := config.SetMCPTrust(path, name, trust, ask)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("no server named %q in %s (use --project or --config for another file)", name, path)
+	}
+	switch {
+	case !trust:
+		fmt.Fprintf(out, "%s asks before its tools run again (in %s)\n", name, path)
+	case len(ask) > 0:
+		fmt.Fprintf(out, "%s is trusted; still asks before: %s (in %s)\n", name, strings.Join(ask, ", "), path)
+	default:
+		fmt.Fprintf(out, "%s is trusted: its tools run without asking (in %s)\n", name, path)
+	}
+	fmt.Fprintln(out, "a running yolo picks this up with /mcp reload")
 	return nil
 }
 

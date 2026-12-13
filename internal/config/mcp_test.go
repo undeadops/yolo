@@ -168,3 +168,61 @@ func TestMCPOverlayMergesByName(t *testing.T) {
 		t.Fatalf("overlay wrong: %+v", cfg.MCP)
 	}
 }
+
+func TestSetMCPTrustKeepsEverythingElse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yolo.json")
+	body := `{
+  "model": "omlx/x",
+  "mcp": {
+    "browse": {"type": "local", "command": ["browse", "mcp"], "environment": {"K": "v"}, "timeout": 5000},
+    "other": {"url": "https://o.example/mcp"}
+  }
+}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *Config {
+		t.Helper()
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+
+	found, err := SetMCPTrust(path, "browse", true, []string{"execute"})
+	if err != nil || !found {
+		t.Fatalf("%v %v", found, err)
+	}
+	b := load().MCP["browse"]
+	if !b.Trust || len(b.Ask) != 1 || b.Ask[0] != "execute" || b.Environment["K"] != "v" || b.Timeout != 5000 || len(b.Command) != 2 {
+		t.Fatalf("trust must change and everything else stay: %+v", b)
+	}
+	if o := load().MCP["other"]; o.Trust || o.URL == "" {
+		t.Fatalf("other servers are untouched: %+v", o)
+	}
+	if load().Model != "omlx/x" {
+		t.Fatal("other settings are kept")
+	}
+
+	// Untrusting keeps the ask list unless told otherwise; an empty list clears it.
+	if _, err := SetMCPTrust(path, "browse", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b := load().MCP["browse"]; b.Trust || len(b.Ask) != 1 {
+		t.Fatalf("untrust keeps the list: %+v", b)
+	}
+	if _, err := SetMCPTrust(path, "browse", false, []string{}); err != nil {
+		t.Fatal(err)
+	}
+	if b := load().MCP["browse"]; len(b.Ask) != 0 {
+		t.Fatalf("an empty list clears it: %+v", b)
+	}
+
+	if found, err := SetMCPTrust(path, "ghost", true, nil); err != nil || found {
+		t.Fatalf("an unknown server is reported, not an error: %v %v", found, err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode().Perm())
+	}
+}

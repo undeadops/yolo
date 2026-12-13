@@ -95,7 +95,7 @@ Backspace right after a placeholder removes all of it.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/consult [model] Q`, `/agents`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 
@@ -186,6 +186,35 @@ config:
   `n`, or `a` for always this session. `"trust": true` on the agent skips the
   prompt, and a consultant on the same provider as your current model does not
   ask. `/consult` is your own request, so it does not ask.
+
+## Approvals
+
+Writes, edits, shell commands, MCP tools, and work sent to another model ask
+first. The prompt appears in its own block just above the input box, showing
+what is about to happen in a readable form: the command, the path and the diff
+of an edit (removed lines red, added green), or the arguments of an MCP call
+with line breaks kept, cut to what fits with a `+N more lines` note.
+
+Answer with `y` (this once), `a` (always this tool, for the session), `s`
+(everything from this MCP server, for the session), or `n`. `esc` means no, and
+`ctrl+c` cancels the turn.
+
+- **Take a grant back:** `/trust` lists what is allowed, numbered. `/trust off 2`,
+  `/trust off browse`, `/trust off execute` (or any name from the list) takes
+  one back individually; `/trust clear` takes everything back. `/trust SERVER`
+  allows a server without waiting for a prompt.
+- **Exceptions:** a trusted server can keep some tools asking, which suits a
+  browser: trust it, but still ask before it runs code.
+
+  ```
+  yolo mcp trust browse --ask execute
+  ```
+
+  The `ask` list applies to `trust: true`, `/trust`, and the `s` answer alike.
+  An explicit `a` on one tool still allows just that tool.
+- **Make it permanent:** `yolo mcp trust NAME` (with `--ask TOOL` for
+  exceptions) and `yolo mcp untrust NAME` edit the config file; `/mcp reload`
+  applies the change to a running session without reconnecting.
 
 ## Sub-agents
 

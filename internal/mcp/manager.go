@@ -89,6 +89,13 @@ func NewManager(servers map[string]config.MCPServer, store *AuthStore, opts Opti
 	return m
 }
 
+// sameExceptApproval reports whether two configs differ at most in how tool
+// calls are approved, which needs no reconnection.
+func sameExceptApproval(a, b config.MCPServer) bool {
+	a.Trust, a.Ask, b.Trust, b.Ask = false, nil, false, nil
+	return reflect.DeepEqual(a, b)
+}
+
 func newServer(name string, cfg config.MCPServer) *server {
 	s := &server{name: name, cfg: cfg, state: StateConnecting}
 	if !cfg.IsEnabled() {
@@ -441,6 +448,14 @@ func (m *Manager) Reload(ctx context.Context) ([]Change, error) {
 			changes = append(changes, Change{Name: name, Action: "added"})
 			if s.state == StateConnecting {
 				reconnect = append(reconnect, s)
+			}
+		case sameExceptApproval(old.cfg, cfg) && !reflect.DeepEqual(old.cfg, cfg):
+			// Only trust or the ask list changed: apply it, keep the connection.
+			old.cfg.Trust, old.cfg.Ask = cfg.Trust, cfg.Ask
+			if old.state == StateConnected {
+				before[name] = len(old.tools)
+				refresh = append(refresh, old)
+				changes = append(changes, Change{Name: name, Action: "refreshed", Before: before[name]})
 			}
 		case !reflect.DeepEqual(old.cfg, cfg):
 			before[name] = len(old.tools)

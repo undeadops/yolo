@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/provider"
 )
 
@@ -66,6 +68,7 @@ type Model struct {
 	pastes    pastes
 	images    attachments
 	vision    visionState // what the selected model can do, resolved when it was selected
+	appr      *Approver   // set by Run; /trust changes what it allows
 	md        mdCache
 	showTools bool
 	dirty     bool // streamed text is waiting to be drawn on the next tick
@@ -80,6 +83,8 @@ func Run(eng *engine.Engine, a *Approver, sessionID, modelRef string) error {
 	p := tea.NewProgram(m)
 	a.Bind(p.Send)
 	m.send = p.Send
+	m.appr = a
+	a.SetAlwaysAsk(func(server, tool string) bool { return mcp.AlwaysAsks(eng.Config.MCP, server, tool) })
 	eng.Models.SetOnUpdate(func() { p.Send(infoMsg{}) }) // redraw, and resolve vision, when an answer arrives
 	_, err := p.Run()
 	return err
@@ -491,14 +496,137 @@ func (m *Model) answerApproval(k string) tea.Cmd {
 		ans = answerYes
 	case "a":
 		ans = answerAlways
+	case "s":
+		if mcp.ServerOfAction(m.pending.action) == "" {
+			return nil // only MCP tools have a server to trust
+		}
+		ans = answerServer
 	case "n", "esc":
 		ans = answerNo
+	case "ctrl+c":
+		return m.cancelTurn()
 	default:
 		return nil
 	}
 	m.pending.reply <- ans
 	m.pending = nil
 	return nil
+}
+
+// trustCommand handles /trust: list what is allowed this session, allow an MCP
+// server for the rest of it, take back one grant ("off"), or take back all.
+func (m *Model) trustCommand(arg string) {
+	if m.appr == nil {
+		m.notice("approvals cannot be changed here")
+		return
+	}
+	verb, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch {
+	case arg == "":
+		m.notice(m.trustListing())
+	case arg == "clear":
+		m.appr.ClearTrust()
+		m.notice("everything asks again")
+	case verb == "off":
+		m.trustOff(rest)
+	default:
+		if m.eng.MCP == nil || !hasServer(m.eng.MCP, arg) {
+			m.notice(fmt.Sprintf("no MCP server named %q (see /mcp)", arg))
+			return
+		}
+		m.appr.TrustServer(arg)
+		note := fmt.Sprintf("%s's tools will not ask for the rest of this session", arg)
+		if skip := m.askExceptions(arg); len(skip) > 0 {
+			note += " (except " + strings.Join(skip, ", ") + ", which still ask)"
+		}
+		m.notice(note + ". /trust off " + arg + " undoes it; yolo mcp trust " + arg + " makes it permanent.")
+	}
+}
+
+// askExceptions lists the tools of a server that the config says always ask.
+func (m *Model) askExceptions(server string) []string {
+	for name, cfg := range m.eng.Config.MCP {
+		if strings.ReplaceAll(name, ":", "_") == server {
+			return cfg.Ask
+		}
+	}
+	return nil
+}
+
+func (m *Model) trustListing() string {
+	grants := m.appr.Grants()
+	lines := []string{"Allowed without asking this session:"}
+	for i, g := range grants {
+		line := fmt.Sprintf("  %d. %s", i+1, g.Label())
+		if g.server != "" {
+			if skip := m.askExceptions(g.server); len(skip) > 0 {
+				line += " (except " + strings.Join(skip, ", ") + ")"
+			}
+		}
+		lines = append(lines, line)
+	}
+	if len(grants) == 0 {
+		lines = append(lines, "  nothing yet. /trust SERVER allows an MCP server; a and s in a prompt allow a tool or a server.")
+	} else {
+		lines = append(lines, "/trust off N (or a name) takes one back; /trust clear takes all back.")
+	}
+	var configured []string
+	for name, srv := range m.eng.Config.MCP {
+		if srv.Trust {
+			configured = append(configured, name)
+		}
+	}
+	sort.Strings(configured)
+	for _, name := range configured {
+		lines = append(lines, "  "+name+" is trusted in the config (yolo mcp untrust "+name+" to change that)")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// trustOff takes back grants by number or by name: a server, an action as
+// listed, or the tool part of an MCP action.
+func (m *Model) trustOff(target string) {
+	if target == "" {
+		m.notice("usage: /trust off N|NAME (see /trust)")
+		return
+	}
+	grants := m.appr.Grants()
+	var matched []grant
+	if n, err := strconv.Atoi(target); err == nil {
+		if n < 1 || n > len(grants) {
+			m.notice(fmt.Sprintf("there is no grant number %d (see /trust)", n))
+			return
+		}
+		matched = []grant{grants[n-1]}
+	} else {
+		for _, g := range grants {
+			_, tool := mcp.ParseAction(g.action)
+			if g.server == target || g.action == target || g.Label() == target || (tool != "" && tool == target) {
+				matched = append(matched, g)
+			}
+		}
+	}
+	if len(matched) == 0 {
+		m.notice(fmt.Sprintf("nothing allowed matches %q (see /trust)", target))
+		return
+	}
+	var labels []string
+	for _, g := range matched {
+		if m.appr.Revoke(g) {
+			labels = append(labels, g.Label())
+		}
+	}
+	m.notice("asking again for: " + strings.Join(labels, ", "))
+}
+
+func hasServer(mgr *mcp.Manager, name string) bool {
+	for _, st := range mgr.Status() {
+		if st.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) submit() tea.Cmd {
@@ -573,6 +701,8 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.consultCommand(arg)
 	case "/agents":
 		m.agentsCommand()
+	case "/trust":
+		m.trustCommand(arg)
 	case "/image":
 		return m.imageCommand(arg)
 	case "/sessions":
@@ -580,7 +710,7 @@ func (m *Model) command(line string) tea.Cmd {
 	case "/resume":
 		m.resume(arg)
 	default:
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /consult [model] Q  /agents  /image PATH  /mcp [reload|NAME]  /quit\n" +
+		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /consult [model] Q  /agents  /trust [SERVER|clear]  /image PATH  /mcp [reload|NAME]  /quit\n" +
 			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
 	}
 	return nil
