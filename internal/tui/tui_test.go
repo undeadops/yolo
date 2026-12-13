@@ -1063,3 +1063,36 @@ func TestAgentsCommand(t *testing.T) {
 		t.Fatalf("agents should be sorted by name:\n%s", got)
 	}
 }
+
+func TestStatusLineSaysWhenTheModelIsSlowToAnswer(t *testing.T) {
+	m, _ := newModel(t)
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	m.cancel = func() {}
+
+	m.Update(waitMsg(true))
+	if got := plain(m.statusLine(100)); strings.Contains(got, "waiting") || !strings.Contains(got, "esc interrupt") {
+		t.Fatalf("right after asking, just the usual status: %q", got)
+	}
+	now = now.Add(5 * time.Second)
+	if got := plain(m.statusLine(100)); !strings.Contains(got, "waiting for the model 5s") || strings.Contains(got, "loading") || !strings.Contains(got, "esc interrupt") {
+		t.Fatalf("after a few seconds it counts: %q", got)
+	}
+	now = now.Add(20 * time.Second)
+	if got := plain(m.statusLine(100)); !strings.Contains(got, "waiting for the model 25s") || !strings.Contains(got, "may still be loading") {
+		t.Fatalf("after a while it says why: %q", got)
+	}
+
+	m.Update(waitMsg(false))
+	if got := plain(m.statusLine(100)); strings.Contains(got, "waiting") {
+		t.Fatalf("the first reply clears it: %q", got)
+	}
+
+	m.Update(waitMsg(true))
+	now = now.Add(time.Minute)
+	m.Update(doneMsg{})
+	m.cancel = func() {}
+	if got := plain(m.statusLine(100)); strings.Contains(got, "waiting") {
+		t.Fatalf("a finished turn clears it: %q", got)
+	}
+}

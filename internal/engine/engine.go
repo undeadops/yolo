@@ -130,6 +130,10 @@ type Events struct {
 	Text        func(delta string)
 	ToolCall    func(name, input string)
 	ModelSwitch func(from, to string)
+	// Waiting is told when a request has gone to the model and nothing has come
+	// back yet (true), and when the first of the reply arrives (false). A local
+	// model that is still loading can keep a request waiting for minutes.
+	Waiting func(waiting bool)
 }
 
 type Turn struct {
@@ -206,10 +210,28 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
 	)
+	waiting := func(on bool) {
+		if ev.Waiting != nil {
+			ev.Waiting(on)
+		}
+	}
+	awaiting := false // each step is a request: waiting from its start to its first output
 	result, err := agent.Stream(ctx, fantasy.AgentStreamCall{
 		Prompt:   t.Prompt,
 		Files:    t.Images,
 		Messages: history,
+		OnStepStart: func(int) error {
+			awaiting = true
+			waiting(true)
+			return nil
+		},
+		OnChunk: func(fantasy.StreamPart) error {
+			if awaiting {
+				awaiting = false
+				waiting(false)
+			}
+			return nil
+		},
 		OnTextDelta: func(_, text string) error {
 			if ev.Text != nil {
 				ev.Text(text)
@@ -223,6 +245,9 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 			return nil
 		},
 	})
+	if awaiting {
+		waiting(false) // the request failed or was cancelled before any reply
+	}
 	if err != nil {
 		return Result{SessionID: t.SessionID}, err
 	}
@@ -422,13 +447,45 @@ func FindSession(store *session.Store, id string, latest bool, cwd string) (sess
 }
 
 // PrintEvents streams text to out and reports tool calls and model switches on status.
+// slowWait is how long a model may take to start answering before one-shot mode
+// says so.
+var slowWait = 3 * time.Second
+
 func PrintEvents(out, status io.Writer) Events {
+	var (
+		mu      sync.Mutex
+		timer   *time.Timer
+		started time.Time
+		told    bool
+	)
 	return Events{
 		Notice:   func(text string) { fmt.Fprintf(status, "[note] %s\n", text) },
 		Text:     func(d string) { io.WriteString(out, d) },
 		ToolCall: func(name, input string) { fmt.Fprintf(status, "\n[tool] %s %s\n", name, input) },
 		ModelSwitch: func(from, to string) {
 			fmt.Fprintf(status, "[model] %s -> %s\n", from, to)
+		},
+		Waiting: func(waiting bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if timer != nil {
+				timer.Stop()
+				timer = nil
+			}
+			if waiting {
+				started, told = time.Now(), false
+				timer = time.AfterFunc(slowWait, func() {
+					mu.Lock()
+					defer mu.Unlock()
+					told = true
+					fmt.Fprintln(status, "[note] waiting for the model... (a local model may still be loading)")
+				})
+				return
+			}
+			if told {
+				fmt.Fprintf(status, "[note] the model answered after %s\n", time.Since(started).Round(time.Second))
+				told = false
+			}
 		},
 	}
 }

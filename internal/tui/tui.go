@@ -71,8 +71,10 @@ type Model struct {
 	appr      *Approver   // set by Run; /trust changes what it allows
 	md        mdCache
 	showTools bool
-	dirty     bool // streamed text is waiting to be drawn on the next tick
-	frame     int  // spinner position
+	dirty     bool      // streamed text is waiting to be drawn on the next tick
+	frame     int       // spinner position
+	waitingAt time.Time // when the model was last asked something and has not yet answered; zero otherwise
+	now       func() time.Time
 	ctxTokens int
 }
 
@@ -134,6 +136,13 @@ func (m *Model) Init() tea.Cmd {
 
 func (m *Model) busy() bool { return m.cancel != nil }
 
+func (m *Model) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -175,6 +184,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case toolMsg:
 		m.blocks = append(m.blocks, block{kind: blockTool, text: toolLine(msg.name, msg.input)})
 		m.dirty = true
+	case waitMsg:
+		if msg {
+			m.waitingAt = m.clock()
+		} else {
+			m.waitingAt = time.Time{}
+		}
 	case noticeMsg:
 		m.notice(string(msg))
 	case switchMsg:
@@ -227,6 +242,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case doneMsg:
 		m.cancel = nil
+		m.waitingAt = time.Time{}
 		m.pending = nil
 		m.question = nil
 		if msg.sessionID != "" {
@@ -677,6 +693,7 @@ func (m *Model) startTurn(prompt string, images []fantasy.FilePart) tea.Cmd {
 			Text:        func(d string) { send(textMsg(d)) },
 			ToolCall:    func(n, in string) { send(toolMsg{n, in}) },
 			ModelSwitch: func(f, t string) { send(switchMsg{f, t}) },
+			Waiting:     func(on bool) { send(waitMsg(on)) },
 		})
 		return doneMsg{sessionID: res.SessionID, contextTokens: res.ContextTokens, err: err}
 	}
