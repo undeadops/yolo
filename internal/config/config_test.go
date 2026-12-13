@@ -130,3 +130,63 @@ func TestCompactionConfigOverlay(t *testing.T) {
 		t.Fatalf("project file should win: %+v", cfg.Compact)
 	}
 }
+
+func TestAgentsConfig(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{
+		"provider": {
+			"omlx": {"type": "openai-compat", "options": {"baseURL": "http://h/v1"}},
+			"claude": {"type": "anthropic"}
+		},
+		"agents": {
+			"consult":  {"model": "claude/claude-opus-5-5", "trust": true},
+			"explorer": {"model": "omlx/gemma", "tools": "readonly", "maxSteps": 12, "description": "finds code"}
+		}
+	}`)
+	t.Chdir(dir)
+	cfg, err := Load(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Agents["consult"]; a.Model != "claude/claude-opus-5-5" || !a.Trust {
+		t.Fatalf("consult = %+v", a)
+	}
+	if a := cfg.Agents["explorer"]; a.MaxSteps != 12 || a.Tools != "readonly" || a.Description != "finds code" {
+		t.Fatalf("explorer = %+v", a)
+	}
+}
+
+func TestAgentsConfigRejectsBadEntries(t *testing.T) {
+	providers := `"provider": {"omlx": {"type": "openai-compat", "options": {"baseURL": "http://h/v1"}}},`
+	for name, agents := range map[string]string{
+		"no model":         `{"x": {}}`,
+		"bad model ref":    `{"x": {"model": "nomodel"}}`,
+		"unknown provider": `{"x": {"model": "ghost/m"}}`,
+		"bad tools":        `{"x": {"model": "omlx/m", "tools": "everything"}}`,
+		"bad name":         `{"Has Space": {"model": "omlx/m"}}`,
+		"negative steps":   `{"x": {"model": "omlx/m", "maxSteps": -1}}`,
+	} {
+		dir := t.TempDir()
+		user := writeFile(t, dir, "user.json", `{`+providers+`"agents": `+agents+`}`)
+		t.Chdir(dir)
+		if _, err := Load(user); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestAgentsOverlayMergesByName(t *testing.T) {
+	dir := t.TempDir()
+	user := writeFile(t, dir, "user.json", `{
+		"provider": {"omlx": {"type": "openai-compat", "options": {"baseURL": "http://h/v1"}}},
+		"agents": {"a": {"model": "omlx/one"}, "b": {"model": "omlx/two"}}}`)
+	writeFile(t, dir, "yolo.json", `{"agents": {"a": {"model": "omlx/override"}}}`)
+	t.Chdir(dir)
+	cfg, err := Load(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agents["a"].Model != "omlx/override" || cfg.Agents["b"].Model != "omlx/two" {
+		t.Fatalf("agents = %+v", cfg.Agents)
+	}
+}

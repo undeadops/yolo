@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -908,5 +909,128 @@ func TestCompactCommand(t *testing.T) {
 	m.sessionID = id
 	if m.command("/compact"); !strings.Contains(lastNotice(t, m), "no model selected") {
 		t.Fatal("needs a model to summarize with")
+	}
+}
+
+// oracleServer answers every chat request with a fixed reply and records the model asked.
+func oracleServer(t *testing.T, answer string, models *[]string, fail *bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		if fail != nil && *fail {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		json.Unmarshal(b, &req)
+		*models = append(*models, req.Model)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"o","object":"chat.completion","model":"x","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":%q}}]}`, answer)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestConsultCommandParsing(t *testing.T) {
+	m, _ := newModel(t)
+	m.eng.Config.Provider["big"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: "http://127.0.0.1:1"}}
+
+	if cmd := m.command("/consult"); cmd != nil || !strings.Contains(lastNotice(t, m), "usage: /consult") {
+		t.Fatal("a bare /consult explains itself")
+	}
+	if cmd := m.command("/consult why is it slow?"); cmd != nil || !strings.Contains(lastNotice(t, m), "no consultant configured") {
+		t.Fatalf("without a configured consultant a question alone cannot go anywhere: %q", lastNotice(t, m))
+	}
+	if cmd := m.command("/consult big/oracle"); cmd != nil || !strings.Contains(lastNotice(t, m), "usage: /consult") {
+		t.Fatal("a model with no question is incomplete")
+	}
+
+	for in, want := range map[string][2]string{
+		"big/oracle why is it slow?":    {"big/oracle", "why is it slow?"},
+		"nosuch/model what about this?": {"", "nosuch/model what about this?"}, // not a known provider: part of the question
+		"plain question":                {"", "plain question"},
+	} {
+		if model, q := m.splitConsultArgs(in); model != want[0] || q != want[1] {
+			t.Errorf("%q -> %q, %q; want %q, %q", in, model, q, want[0], want[1])
+		}
+	}
+	m.eng.Config.Agents = map[string]config.Agent{config.ConsultAgent: {Model: "big/default"}}
+	if model, q := m.splitConsultArgs("plain question"); model != "big/default" || q != "plain question" {
+		t.Fatalf("the configured consultant is the default: %q %q", model, q)
+	}
+	if model, _ := m.splitConsultArgs("big/other q"); model != "big/other" {
+		t.Fatalf("an explicit model wins: %q", model)
+	}
+}
+
+func TestConsultCommandRunsAndShowsTheAnswer(t *testing.T) {
+	var asked []string
+	srv := oracleServer(t, "Use a **buffered** channel.", &asked, nil)
+	m, _ := newModel(t)
+	m.eng.Config.Provider["big"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
+	m.eng.Config.Agents = map[string]config.Agent{config.ConsultAgent: {Model: "big/oracle"}}
+	m.eng.Models = provider.NewCatalog()
+	m.eng.Models.Seed("big", nil)
+
+	cmd := m.command("/consult how should workers report back?")
+	if !m.busy() || !strings.Contains(lastNotice(t, m), "asking big/oracle") {
+		t.Fatal("the consultation should look busy and cancellable")
+	}
+	for _, msg := range runCmd(cmd) {
+		m.Update(msg)
+	}
+	if m.busy() {
+		t.Fatal("done")
+	}
+	if len(asked) != 1 || asked[0] != "oracle" {
+		t.Fatalf("the consultant was asked as %v", asked)
+	}
+	last := m.blocks[len(m.blocks)-1]
+	if last.kind != blockConsult || !strings.HasPrefix(last.text, "big/oracle\nhow should workers report back?\n") {
+		t.Fatalf("block = %+v", last)
+	}
+	if m.sessionID == "" || m.ctxTokens <= 0 {
+		t.Fatalf("the exchange should be in the session: %q %d", m.sessionID, m.ctxTokens)
+	}
+	view := plain(m.vp.View())
+	if !strings.Contains(view, "consulted big/oracle") || !strings.Contains(view, "buffered") || strings.Contains(view, "**") {
+		t.Fatalf("view = %s", view)
+	}
+	if msgs, _ := m.eng.Store.Messages(m.sessionID); len(msgs) != 2 {
+		t.Fatalf("stored = %d messages", len(msgs))
+	}
+
+	// An explicit model overrides the configured one.
+	for _, msg := range runCmd(m.command("/consult big/bigger one more thing")) {
+		m.Update(msg)
+	}
+	if len(asked) != 2 || asked[1] != "bigger" {
+		t.Fatalf("asked = %v", asked)
+	}
+}
+
+func TestConsultCommandFailureAndCancel(t *testing.T) {
+	var asked []string
+	failing := true
+	srv := oracleServer(t, "x", &asked, &failing)
+	m, _ := newModel(t)
+	m.eng.Config.Provider["big"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL}}
+	m.eng.Config.Agents = map[string]config.Agent{config.ConsultAgent: {Model: "big/oracle"}}
+	m.eng.Models = provider.NewCatalog()
+	m.eng.Models.Seed("big", nil)
+
+	m.Update(consultDone{err: fmt.Errorf("oracle down")})
+	if last := m.blocks[len(m.blocks)-1]; last.kind != blockError || !strings.Contains(last.text, "consult: oracle down") {
+		t.Fatalf("last = %+v", last)
+	}
+	m.Update(consultDone{err: context.Canceled})
+	if !strings.Contains(lastNotice(t, m), "consultation cancelled") {
+		t.Fatal("cancel should be acknowledged")
 	}
 }

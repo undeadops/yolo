@@ -17,6 +17,7 @@ const (
 	blockNotice
 	blockError
 	blockQuestion // a question the model asked and the user's answer
+	blockConsult  // another model's answer: model, question, then answer
 )
 
 type block struct {
@@ -58,6 +59,8 @@ func render(blocks []block, o renderOpts) string {
 			parts = append(parts, bar("error: "+b.text, o.width, colError))
 		case blockQuestion:
 			parts = append(parts, bar(b.text, o.width, colWarn))
+		case blockConsult:
+			parts = append(parts, consultView(b.text, o))
 		}
 	}
 	return strings.Join(parts, "\n\n")
@@ -122,4 +125,12 @@ func toolLine(name, input string) string {
 		input = string(r[:100]) + "…"
 	}
 	return fmt.Sprintf("%s %s", name, input)
+}
+
+// consultView shows another model's answer: who was asked, what, and the reply.
+func consultView(text string, o renderOpts) string {
+	model, rest, _ := strings.Cut(text, "\n")
+	question, answer, _ := strings.Cut(rest, "\n")
+	head := warnStyle.Render("◈ consulted "+model) + dimStyle.Render(": "+collapseLong(question, 3))
+	return head + "\n\n" + o.md.render(answer, o.width)
 }
