@@ -41,10 +41,10 @@ func providerOf(modelRef string) string {
 	return id
 }
 
-// needsApproval says whether work for agent should ask the user first: when it
+// NeedsApproval says whether work for agent should ask the user first: when it
 // goes to a different provider than the conversation is using, so the user
 // decides what leaves for another endpoint, unless the agent is trusted.
-func needsApproval(agent config.Agent, currentModelRef string) bool {
+func NeedsApproval(agent config.Agent, currentModelRef string) bool {
 	return !agent.Trust && providerOf(agent.Model) != providerOf(currentModelRef)
 }
 
@@ -78,7 +78,7 @@ func (e *Engine) consultTool(st turnState) fantasy.AgentTool {
 			}
 			req := consultRequest{Question: question, Context: strings.TrimSpace(in.Context), History: history}
 
-			if needsApproval(agent, st.modelRef) {
+			if NeedsApproval(agent, st.modelRef) {
 				detail := fmt.Sprintf("%s: %s (sends about %d tokens", agent.Model, shorten(question, 80), req.size()/4)
 				if history != "" {
 					detail += ", including the conversation"

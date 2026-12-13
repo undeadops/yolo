@@ -57,6 +57,13 @@ func (o *oracle) requests() []string {
 // answer once the consultant's reply is in the request.
 func localServer(t *testing.T, toolArgs string, bodies *[]string) *httptest.Server {
 	t.Helper()
+	return localToolServer(t, "consult", toolArgs, bodies)
+}
+
+// localToolServer streams a call to toolName on the first request and a final
+// answer once a tool result is in the request.
+func localToolServer(t *testing.T, toolName, toolArgs string, bodies *[]string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		*bodies = append(*bodies, string(b))
@@ -64,7 +71,7 @@ func localServer(t *testing.T, toolArgs string, bodies *[]string) *httptest.Serv
 		if strings.Contains(string(b), `"role":"tool"`) {
 			chunk(w, `{"id":"2","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"thanks"},"finish_reason":"stop"}]}`)
 		} else {
-			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"consult","arguments":`+fmt.Sprintf("%q", toolArgs)+`}}]}}]}`)
+			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":`+fmt.Sprintf("%q", toolName)+`,"arguments":`+fmt.Sprintf("%q", toolArgs)+`}}]}}]}`)
 			chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
 		}
 		chunk(w, "[DONE]")

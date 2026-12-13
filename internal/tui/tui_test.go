@@ -1034,3 +1034,32 @@ func TestConsultCommandFailureAndCancel(t *testing.T) {
 		t.Fatal("cancel should be acknowledged")
 	}
 }
+
+func TestAgentsCommand(t *testing.T) {
+	m, _ := newModel(t)
+	m.command("/agents")
+	if got := lastNotice(t, m); !strings.Contains(got, "no agents configured") || !strings.Contains(got, `"consult"`) {
+		t.Fatalf("empty hint = %q", got)
+	}
+
+	m.eng.Config.Provider["big"] = config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: "http://x"}}
+	m.eng.Config.Agents = map[string]config.Agent{
+		"consult":  {Model: "big/oracle"},
+		"explorer": {Model: "fake/small", Description: "finds code"},
+		"builder":  {Model: "big/maker", Tools: config.ToolsAll, Trust: true},
+	}
+	m.command("/agents")
+	got := lastNotice(t, m)
+	for _, want := range []string{
+		"builder → big/maker · read/write/shell · trusted",
+		"consult → big/oracle · asks first",
+		"explorer → fake/small · read-only · same provider, no prompt · finds code",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Index(got, "builder") > strings.Index(got, "consult") || strings.Index(got, "consult") > strings.Index(got, "explorer") {
+		t.Fatalf("agents should be sorted by name:\n%s", got)
+	}
+}

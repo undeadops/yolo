@@ -95,7 +95,7 @@ Backspace right after a placeholder removes all of it.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/consult [model] Q`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/consult [model] Q`, `/agents`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 
@@ -164,6 +164,39 @@ config:
   `n`, or `a` for always this session. `"trust": true` on the agent skips the
   prompt, and a consultant on the same provider as your current model does not
   ask. `/consult` is your own request, so it does not ask.
+
+## Sub-agents
+
+Any other entry under `agents` is a sub-agent the model can hand a task to with
+the `delegate` tool. It runs in a fresh context with its own model and returns
+a report, so exploring or searching many files does not fill your window.
+
+```json
+"agents": {
+  "explorer": { "model": "omlx/gemma-4-26B-A4B-it-MLX-5bit",
+                "description": "searches and reads code and reports what it finds",
+                "maxSteps": 20 },
+  "builder":  { "model": "claude/claude-sonnet-5-5", "tools": "all", "prompt": "Prefer small diffs." }
+}
+```
+
+- **Tools:** read-only by default (`read_file`, `list_dir`, `glob`, `grep`);
+  `"tools": "all"` adds writing, editing and shell commands, which still ask you
+  first, with the sub-agent's name on the prompt (`[builder] ...`). A sub-agent
+  must read a file before overwriting it, independently of the main model. It
+  has no `ask_user`, no `consult`, no `delegate` and no MCP tools, so it cannot
+  recurse or reach you directly, and it stops after `maxSteps` (20 by default)
+  with a note that it was cut off.
+- **Context:** it knows nothing of the conversation. The model is told to give
+  it a complete task, plus optional `context`. It gets your `AGENTS.md` /
+  `CLAUDE.md` instructions and the working directory.
+- **Approval:** like consults, work sent to a different provider than the one
+  you are chatting with asks first (model, tools, task); `"trust": true` or the
+  same provider skips it.
+- **Visible:** its tool calls appear in the transcript as `explorer › grep ...`
+  (collapsed with the rest), and a note says how many it made. `/agents` lists
+  what is configured and which will ask.
+- **Not yet:** sub-agents run one at a time, and cannot use MCP tools.
 
 ## Images
 
