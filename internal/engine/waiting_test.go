@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +19,10 @@ func slowServer(t *testing.T, delay time.Duration, requests *int) *httptest.Serv
 	t.Helper()
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // model lookups answer at once
+			http.NotFound(w, r)
+			return
+		}
 		mu.Lock()
 		*requests++
 		mu.Unlock()
@@ -122,5 +127,103 @@ func TestOneShotStaysQuietWhenTheModelIsQuick(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if status.Len() != 0 {
 		t.Fatalf("a fast model needs no notes: %q", status.String())
+	}
+}
+
+// omlxServer is slowServer that also answers /models/status like oMLX.
+func omlxServer(t *testing.T, delay time.Duration, loaded bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if !strings.HasSuffix(r.URL.Path, "/models/status") {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprintf(w, `{"load_seconds_per_gb_estimate":0.5,"models":[{"id":"m","loaded":%v,"is_loading":false,"estimated_size":20000000000}]}`, loaded)
+			return
+		}
+		time.Sleep(delay)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk(w, `{"id":"1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`)
+		chunk(w, "[DONE]")
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestSlowWaitAsksTheServerWhyAndSaysItOnce(t *testing.T) {
+	defer func(d time.Duration) { slowWait = d }(slowWait)
+	slowWait = 100 * time.Millisecond
+	for name, c := range map[string]struct {
+		loaded bool
+		want   string
+	}{
+		"not loaded": {false, "the server is loading m (20.0 GB, load takes about 10s, then it reads the prompt)"},
+		"loaded":     {true, "the model is loaded, so this is the server reading the prompt"},
+	} {
+		eng := newEngine(t, omlxServer(t, 500*time.Millisecond, c.loaded).URL, config.Model{})
+		var mu sync.Mutex
+		var hints []string
+		_, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "go"}, Events{
+			WaitHint: func(h string) { mu.Lock(); hints = append(hints, h); mu.Unlock() },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		if len(hints) != 1 || hints[0] != c.want {
+			t.Errorf("%s: hints = %q, want one saying %q", name, hints, c.want)
+		}
+		mu.Unlock()
+	}
+}
+
+func TestNoHintForAServerThatCannotSay(t *testing.T) {
+	defer func(d time.Duration) { slowWait = d }(slowWait)
+	slowWait = 100 * time.Millisecond
+	var n int
+	eng := newEngine(t, slowServer(t, 500*time.Millisecond, &n).URL, config.Model{})
+	var hints []string
+	var mu sync.Mutex
+	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "go"}, Events{
+		WaitHint: func(h string) { mu.Lock(); hints = append(hints, h); mu.Unlock() },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hints) != 1 || hints[0] != "" {
+		t.Fatalf("the signal still comes, with nothing to add: %q", hints)
+	}
+}
+
+func TestOneShotPrintsTheServersExplanation(t *testing.T) {
+	defer func(d time.Duration) { slowWait = d }(slowWait)
+	slowWait = 100 * time.Millisecond
+	eng := newEngine(t, omlxServer(t, 500*time.Millisecond, false).URL, config.Model{})
+	var out, status bytes.Buffer
+	if _, err := eng.Run(context.Background(), Turn{ModelRef: "fake/m", Prompt: "go"}, PrintEvents(&out, &status)); err != nil {
+		t.Fatal(err)
+	}
+	if got := status.String(); !strings.Contains(got, "waiting for the model... (the server is loading m (20.0 GB, load takes about 10s, then it reads the prompt))") || !strings.Contains(got, "answered after") {
+		t.Fatalf("status = %q", got)
+	}
+}
+
+func TestAHintArrivingAfterTheAnswerIsDropped(t *testing.T) {
+	defer func(d time.Duration) { slowWait = d }(slowWait)
+	slowWait = 50 * time.Millisecond
+	var mu sync.Mutex
+	var hints []string
+	w := newSlowWait(func() string { time.Sleep(200 * time.Millisecond); return "late" },
+		func(h string) { mu.Lock(); hints = append(hints, h); mu.Unlock() })
+	w.start()
+	time.Sleep(100 * time.Millisecond) // the lookup is under way
+	w.stop()                           // the model answered
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hints) != 0 {
+		t.Fatalf("a hint after the answer is noise: %q", hints)
 	}
 }

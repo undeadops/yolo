@@ -138,6 +138,10 @@ type Events struct {
 	// back yet (true), and when the first of the reply arrives (false). A local
 	// model that is still loading can keep a request waiting for minutes.
 	Waiting func(waiting bool)
+	// WaitHint is called once if a wait outlasts slowWait, with the server's
+	// own explanation (it is loading the model, or it is reading the prompt),
+	// or "" when the server does not say.
+	WaitHint func(hint string)
 }
 
 type Turn struct {
@@ -214,7 +218,20 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
 	}, e.cacheOptions(providerID)...)...)
+	slow := newSlowWait(
+		func() string { return e.loadHint(ctx, t.ModelRef) },
+		func(hint string) {
+			if ev.WaitHint != nil {
+				ev.WaitHint(hint)
+			}
+		})
+	defer slow.stop()
 	waiting := func(on bool) {
+		if on {
+			slow.start()
+		} else {
+			slow.stop()
+		}
 		if ev.Waiting != nil {
 			ev.Waiting(on)
 		}
@@ -451,14 +468,9 @@ func FindSession(store *session.Store, id string, latest bool, cwd string) (sess
 }
 
 // PrintEvents streams text to out and reports tool calls and model switches on status.
-// slowWait is how long a model may take to start answering before one-shot mode
-// says so.
-var slowWait = 3 * time.Second
-
 func PrintEvents(out, status io.Writer) Events {
 	var (
 		mu      sync.Mutex
-		timer   *time.Timer
 		started time.Time
 		told    bool
 	)
@@ -472,24 +484,23 @@ func PrintEvents(out, status io.Writer) Events {
 		Waiting: func(waiting bool) {
 			mu.Lock()
 			defer mu.Unlock()
-			if timer != nil {
-				timer.Stop()
-				timer = nil
-			}
 			if waiting {
 				started, told = time.Now(), false
-				timer = time.AfterFunc(slowWait, func() {
-					mu.Lock()
-					defer mu.Unlock()
-					told = true
-					fmt.Fprintln(status, "[note] waiting for the model... (a local model may still be loading)")
-				})
 				return
 			}
 			if told {
 				fmt.Fprintf(status, "[note] the model answered after %s\n", time.Since(started).Round(time.Second))
 				told = false
 			}
+		},
+		WaitHint: func(hint string) {
+			mu.Lock()
+			defer mu.Unlock()
+			told = true
+			if hint == "" {
+				hint = "a local model may still be loading"
+			}
+			fmt.Fprintf(status, "[note] waiting for the model... (%s)\n", hint)
 		},
 	}
 }

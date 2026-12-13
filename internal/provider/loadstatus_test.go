@@ -1,0 +1,79 @@
+package provider
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/undeadops/yolo/internal/config"
+)
+
+const omlxStatus = `{"final_ceiling":42425419556,"load_seconds_per_gb_estimate":0.3376557342883387,"models":[
+ {"id":"big","loaded":false,"is_loading":false,"estimated_size":21586684521},
+ {"id":"warm","loaded":true,"is_loading":false,"estimated_size":10000000000},
+ {"id":"busy","loaded":false,"is_loading":true,"estimated_size":4000000000}]}`
+
+func statusServer(t *testing.T, key string) config.Provider {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models/status" {
+			http.NotFound(w, r)
+			return
+		}
+		if key != "" && r.Header.Get("Authorization") != "Bearer "+key {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(omlxStatus))
+	}))
+	t.Cleanup(srv.Close)
+	return config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL + "/v1", APIKey: key}}
+}
+
+func TestLoadStatusEstimatesFromSizeAndMeasuredLoadSpeed(t *testing.T) {
+	p := statusServer(t, "secret")
+	info, err := LoadStatus(context.Background(), p, "big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Loaded || info.Loading || info.SizeGB < 21.5 || info.SizeGB > 21.7 {
+		t.Fatalf("info = %+v", info)
+	}
+	if got := info.Estimate.Round(time.Second); got != 7*time.Second { // 21.6 GB at 0.34 s/GB
+		t.Fatalf("estimate = %v", got)
+	}
+	if got := info.Hint("big"); got != "the server is loading big (21.6 GB, load takes about 7s, then it reads the prompt)" {
+		t.Fatalf("hint = %q", got)
+	}
+
+	warm, _ := LoadStatus(context.Background(), p, "warm")
+	if !warm.Loaded || warm.Hint("warm") != "the model is loaded, so this is the server reading the prompt" {
+		t.Fatalf("a loaded model: %+v / %q", warm, warm.Hint("warm"))
+	}
+	busy, _ := LoadStatus(context.Background(), p, "busy")
+	if !busy.Loading || busy.Hint("busy") != "the server is loading busy (4.0 GB, load takes about 1s, then it reads the prompt)" {
+		t.Fatalf("a model mid-load: %+v / %q", busy, busy.Hint("busy"))
+	}
+}
+
+func TestLoadStatusFailsQuietlyWhereTheEndpointIsMissing(t *testing.T) {
+	p := statusServer(t, "")
+	p.Options.BaseURL += "/nope"
+	if _, err := LoadStatus(context.Background(), p, "big"); err == nil {
+		t.Fatal("a 404 is an error the caller turns into no hint")
+	}
+	p = statusServer(t, "right")
+	p.Options.APIKey = "wrong"
+	if _, err := LoadStatus(context.Background(), p, "big"); err == nil {
+		t.Fatal("a rejected key is an error")
+	}
+	p = statusServer(t, "")
+	if _, err := LoadStatus(context.Background(), p, "unknown-model"); err == nil {
+		t.Fatal("a model the server does not list has no status")
+	}
+	if got := (LoadInfo{}).Hint("m"); got != "the server is loading m" {
+		t.Fatalf("with nothing known: %q", got)
+	}
+}
