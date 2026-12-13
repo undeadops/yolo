@@ -160,6 +160,11 @@ current model is marked; `/model omlx` limits it to one provider;
   names (`readFile`, `shell`, `cat`) and parameter names (`file_path`, `cmd`),
   and numbers sent as strings are fixed before the tool runs. Anything it
   cannot fix goes back to the model as an error so it can retry.
+- **Loading indicator:** a local server may load a model on first use, which
+  can take minutes. Once a request has gone unanswered for 3 seconds the status
+  line counts the wait (`waiting for the model 12s`), after 10 it adds that the
+  model may still be loading, and one-shot mode prints the same as a note, then
+  says how long the model took.
 - **Step limit:** a turn stops after 50 tool rounds (a model stuck in a loop)
   and says so.
 - **Per-model hints** in `provider.<id>.models.<model id>`:

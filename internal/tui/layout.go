@@ -20,6 +20,14 @@ const (
 
 type tickMsg struct{}
 
+// waitMsg says whether the model has been asked and not yet answered.
+type waitMsg bool
+
+const (
+	waitNotice = 3 * time.Second  // before the status line says it is waiting
+	waitLoad   = 10 * time.Second // before it suggests the model is still loading
+)
+
 func tick() tea.Cmd {
 	return func() tea.Msg {
 		time.Sleep(tickEvery)
@@ -113,7 +121,7 @@ func (m *Model) statusLine(width int) string {
 	case m.pending != nil:
 		left = warnStyle.Render("waiting for your answer above")
 	case m.busy():
-		left = m.spinner() + " " + boldStyle.Render("esc") + " " + dimStyle.Render("interrupt")
+		left = m.spinner() + " " + m.busyText()
 	}
 	right := boldStyle.Render("/help") + " " + dimStyle.Render("commands")
 	if m.eng.MCP != nil {
@@ -134,6 +142,25 @@ func (m *Model) statusLine(width int) string {
 	}
 	gap := max(width-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	return left + strings.Repeat(" ", gap) + right
+}
+
+// busyText is what follows the spinner while a turn runs: the way to
+// interrupt, or, once the model has been silent for a few seconds, how long
+// it has been and why that can happen.
+func (m *Model) busyText() string {
+	interrupt := boldStyle.Render("esc") + " " + dimStyle.Render("interrupt")
+	if m.waitingAt.IsZero() {
+		return interrupt
+	}
+	waited := m.clock().Sub(m.waitingAt)
+	if waited < waitNotice {
+		return interrupt
+	}
+	text := fmt.Sprintf("waiting for the model %ds", int(waited.Seconds()))
+	if waited >= waitLoad {
+		text += " · a local model may still be loading"
+	}
+	return warnStyle.Render(text) + "  " + interrupt
 }
 
 // spinner is a row of dots with one bright dot sweeping across.
