@@ -87,7 +87,16 @@ func (m *Model) View() tea.View {
 	}
 	var v tea.View
 	v.AltScreen = true
-	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, m.promptBox(m.width), m.statusLine(m.width)))
+
+	// If the slash popup is open, render it between status and prompt.
+	prompt := m.promptBox(m.width)
+	status := m.statusLine(m.width)
+	if m.slashCmd != nil {
+		gap := "\n"
+		popupContent := m.slashCmd.view(m.width, 6) // up to 6 lines of commands
+		prompt = gap + popupContent + "\n" + prompt
+	}
+	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, prompt, status))
 	return v
 }
 

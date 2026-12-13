@@ -10,13 +10,15 @@ import (
 // user messages, an accent bar, and quiet grey for secondary text. Red is kept
 // for errors.
 var (
-	colPanel  = lipgloss.Color("#2f3242")
-	colAccent = lipgloss.Color("#6f9f82")
-	colError  = lipgloss.Color("#e06c75")
-	colDim    = lipgloss.Color("#7f849c")
-	colText   = lipgloss.Color("#d8dae5")
-	colWarn   = lipgloss.Color("#e5c07b")
-	colGood   = lipgloss.Color("#98c379")
+	colPanel     = lipgloss.Color("#2f3242")
+	colPopout    = lipgloss.Color("#3e4159") // slightly brighter panel for slash popup
+	colAccent    = lipgloss.Color("#6f9f82")
+	colPopoutBar = lipgloss.Color("#e5c07b") // warm light yellow
+	colError     = lipgloss.Color("#e06c75")
+	colDim       = lipgloss.Color("#7f849c")
+	colText      = lipgloss.Color("#d8dae5")
+	colWarn      = lipgloss.Color("#e5c07b")
+	colGood      = lipgloss.Color("#98c379")
 )
 
 var (
