@@ -9,7 +9,7 @@ func TestFarewellShowsLogoSessionAndHowToResume(t *testing.T) {
 	out := Farewell(FarewellInfo{Title: "Cleveland RTZ wedge search", ResumeCommand: "yolo --resume ab12cd34", Tagline: 0})
 	for _, want := range []string{
 		"█  █ █▀▀█ █    █▀▀█", "█▄▄█ █  █ █    █  █", "▄▄▄█ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀", // the name
-		"▄▄▄▄▄▄▄▄▄▄▄▄▄", "░▒░▒░▒░▒░▒░", // the dumpster and what is burning in it
+		"/                         \\", "|_|                   |_|", // the dumpster
 		")", "(", // flames
 		Taglines[0],
 		"Session  ", "Cleveland RTZ wedge search",
@@ -41,22 +41,21 @@ func TestFarewellWithoutASessionIsJustTheArt(t *testing.T) {
 	}
 }
 
-func TestFarewellArtLinesLineUp(t *testing.T) {
+func TestFarewellDumpsterIsARectangle(t *testing.T) {
 	out := Farewell(FarewellInfo{})
-	var art []string
+	var rows []string
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "█") || strings.Contains(line, "▄▄▄▄") || strings.Contains(line, "▀▀▀▀") {
-			art = append(art, line)
+		if strings.Contains(line, "| |") {
+			rows = append(rows, line)
 		}
 	}
-	if len(art) != 3 {
-		t.Fatalf("expected the three logo rows, got %d:\n%s", len(art), out)
+	// blank, three wordmark rows, blank, and the base of the window.
+	if len(rows) != 6 {
+		t.Fatalf("expected 6 window rows, got %d:\n%s", len(rows), out)
 	}
-	// The wordmark starts in the same column on every row.
-	col := func(line string) int { return strings.Index(line, "   ") + 3 } // the gap after the dumpster
-	for _, line := range art[1:] {
-		if len([]rune(line[:col(line)])) != len([]rune(art[0][:col(art[0])])) {
-			t.Fatalf("wordmark columns differ:\n%s", strings.Join(art, "\n"))
+	for _, r := range rows {
+		if len([]rune(r)) != len([]rune(rows[0])) {
+			t.Fatalf("the window's sides must line up:\n%s", strings.Join(rows, "\n"))
 		}
 	}
 }
