@@ -42,11 +42,3 @@ func cacheBreakpoints(providerType string) fantasy.PrepareStepFunction {
 		return ctx, fantasy.PrepareStepResult{Messages: msgs}, nil
 	}
 }
-
-// cacheOptions is the agent options that turn on caching for a provider by id.
-func (e *Engine) cacheOptions(providerID string) []fantasy.AgentOption {
-	if step := cacheBreakpoints(e.Config.Provider[providerID].Type); step != nil {
-		return []fantasy.AgentOption{fantasy.WithPrepareStep(step)}
-	}
-	return nil
-}

@@ -113,8 +113,23 @@ last model. A run that fails mid-way saves nothing.
 ## Interactive UI
 
 `enter` sends, `alt+enter` adds a line, `esc` cancels a running turn (nothing
-from a cancelled turn is saved), `pgup`/`pgdn` scroll, `ctrl+t` (or `/tools`)
-shows or hides each tool call, `ctrl+c` quits. Write
+from a cancelled turn is saved), `ctrl+t` (or `/tools`) shows or hides each tool
+call, `ctrl+c` quits.
+
+**Scrolling back:** `pgup`/`pgdn` (`fn+↑`/`fn+↓` on a Mac laptop), `shift+↑` and
+`shift+↓` for three lines, `ctrl+home` for the top and `ctrl+end` for the
+latest. The status line says `scrolled up` while you are above the newest
+output, and new output does not pull you down. yolo does not capture the mouse,
+so selecting and copying text works as usual.
+
+**Typing while it works:** `enter` while a turn is running queues the message
+above the input (`queued ...`). It reaches the model at the next step boundary
+of the running turn, right after the current tool results, so you can change
+course without waiting for the end; it then appears in the transcript where the
+model got it, and is saved in that place. If the turn ends first, the queued
+messages are sent together as the next message. If you cancel (`esc`) or the
+turn fails, they go back into the prompt box instead of being lost. Commands
+(`/...`) and messages with images wait in the box until yolo is idle. Write
 and shell approvals appear in the status line: `y`, `n`, or `a` for always.
 
 **Input history:** `up` at the top of the prompt box recalls your previous
