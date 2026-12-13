@@ -153,6 +153,9 @@ type visionState struct{ supported, known bool }
 func (m *Model) selectModel(ref string) {
 	m.modelRef = ref
 	m.resolveVision()
+	if m.eng.Activity != nil && m.sessionID != "" {
+		m.eng.Activity.Session(m.sessionID, ref) // a resumed pane should reopen on this model
+	}
 }
 
 // resolveVision asks the engine about the selected model. The engine answers

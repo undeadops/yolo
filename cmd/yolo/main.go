@@ -14,6 +14,7 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/herdr"
 	"github.com/undeadops/yolo/internal/imageprep"
 	"github.com/undeadops/yolo/internal/mcp"
 	"github.com/undeadops/yolo/internal/permission"
@@ -104,6 +105,7 @@ func cmdUpdate(parent context.Context) error {
 }
 
 func execute(o options) error {
+	explicitConfig := o.configPath
 	if o.configPath == "" {
 		var err error
 		if o.configPath, err = config.DefaultPath(); err != nil {
@@ -158,13 +160,23 @@ func execute(o options) error {
 	if mgr != nil {
 		defer mgr.Close()
 	}
+
+	// Inside a herdr pane, report what yolo is doing; nil anywhere else.
+	rep := herdr.FromEnv(herdr.Options{ResumeExtra: resumeFlags(explicitConfig, o.yes)})
+	defer rep.Close()
+	var activity engine.Activity
+	if rep != nil {
+		activity = rep
+	}
+
 	if interactive {
 		appr := tui.NewApprover()
 		ws.Approver, ws.Asker = appr, appr
 		if o.yes {
 			ws.Approver = permission.AllowAll{}
 		}
-		return runTUI(cfg, ws, store, mgr, o, appr)
+		ws.Approver, ws.Asker = rep.Approver(ws.Approver), rep.Asker(ws.Asker)
+		return runTUI(cfg, ws, store, mgr, activity, o, appr)
 	}
 	prompter := permission.NewPrompter(os.Stdin, os.Stderr)
 	ws.Approver = prompter
@@ -174,8 +186,22 @@ func execute(o options) error {
 	if isTerminal(os.Stdin) {
 		ws.Asker = prompter // with piped input there is nobody to ask
 	}
+	ws.Approver, ws.Asker = rep.Approver(ws.Approver), rep.Asker(ws.Asker)
 	reportMCP(mgr, os.Stderr)
-	return run(os.Stdout, os.Stderr, cfg, ws, store, mgr, o)
+	return run(os.Stdout, os.Stderr, cfg, ws, store, mgr, activity, o)
+}
+
+// resumeFlags are the options herdr should repeat when it reopens a session,
+// so the resumed one behaves as this one does.
+func resumeFlags(configPath string, yes bool) []string {
+	var flags []string
+	if configPath != "" {
+		flags = append(flags, "--config", configPath)
+	}
+	if yes {
+		flags = append(flags, "--yes")
+	}
+	return flags
 }
 
 func isTerminal(f *os.File) bool {
@@ -183,13 +209,16 @@ func isTerminal(f *os.File) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, o options, appr *tui.Approver) error {
+func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, act engine.Activity, o options, appr *tui.Approver) error {
 	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
 	if err != nil {
 		return err
 	}
 	modelRef := firstNonEmpty(o.modelRef, prev.Model, cfg.Model)
-	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr}
+	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr, Activity: act}
+	if act != nil && prev.ID != "" {
+		act.Session(prev.ID, modelRef) // a resumed session is the one to reopen
+	}
 	return tui.Run(eng, appr, prev.ID, modelRef)
 }
 
@@ -255,12 +284,12 @@ func loadImages(paths []string) ([]fantasy.FilePart, error) {
 }
 
 // run answers one prompt, streaming to out and reporting tool calls on status.
-func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, o options) error {
+func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *mcp.Manager, act engine.Activity, o options) error {
 	prev, err := engine.FindSession(store, o.sessionID, o.resume, ws.Root)
 	if err != nil {
 		return err
 	}
-	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr}
+	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr, Activity: act}
 	images, err := loadImages(o.images)
 	if err != nil {
 		return err
