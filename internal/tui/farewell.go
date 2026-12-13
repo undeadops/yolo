@@ -33,27 +33,35 @@ type FarewellInfo struct {
 
 const farewellMargin = "  "
 
-// dumpster fire on the left, wordmark on the right. Each row is flames, then
-// the dumpster, then the letters.
+// The dumpster fire: smoke and flames above a dumpster with yolo on its side.
 var (
-	flameRows = []string{
-		"      )   (   )  ",
-		"    (   ) ) (  (  ",
+	smokeRows = []string{
+		`      (  .      )`,
+		`  )           (              )`,
+		`        .  '   .   '  .  '  .`,
+		`(    , )       (.   )  (   ',    )`,
+		` . ' ( ) . ' ) ( )  ' . ( ) ' .`,
 	}
-	dumpsterRows = []struct{ lid, fill string }{
-		{"▄▄▄▄▄▄▄▄▄▄▄▄▄", ""},
-		{"█", "░▒░▒░▒░▒░▒░"},
-		{"▀▀▀▀▀▀▀▀▀▀▀▀▀", ""},
+	dumpsterTop = []string{
+		`   _________________________`,
+		`  /                         \`,
+		` |  _______________________  |`,
+	}
+	dumpsterBottom = []string{
+		` | |_______________________| |`,
+		` |___________________________|`,
+		`   |_|                   |_|`,
 	}
 	wordmark = []string{
 		"█  █ █▀▀█ █    █▀▀█",
 		"█▄▄█ █  █ █    █  █",
 		"▄▄▄█ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀",
 	}
+	windowBlank = " | |                       | |"
 )
 
 // Farewell renders the banner printed when the UI closes: a small dumpster fire
-// beside the name, a tagline, and how to get the session back.
+// with the name on it, a tagline, and how to get the session back.
 func Farewell(in FarewellInfo) string {
 	style := func(c interface{ RGBA() (r, g, b, a uint32) }) func(string) string {
 		if !in.Styled {
@@ -66,17 +74,23 @@ func Farewell(in FarewellInfo) string {
 
 	var b strings.Builder
 	b.WriteString("\n")
-	b.WriteString(farewellMargin + hot(flameRows[0]) + "\n")
-	b.WriteString(farewellMargin + flame(flameRows[1]) + "\n")
-	const gap = "   "
-	for i, row := range dumpsterRows {
-		var cart string
-		if row.fill == "" {
-			cart = grey(row.lid)
-		} else {
-			cart = grey(row.lid) + flame(row.fill) + grey("█")
+	for i, row := range smokeRows {
+		colour := hot
+		if i%2 == 1 {
+			colour = flame
 		}
-		b.WriteString(farewellMargin + cart + gap + text(wordmark[i]) + "\n")
+		b.WriteString(farewellMargin + colour(row) + "\n")
+	}
+	for _, row := range dumpsterTop {
+		b.WriteString(farewellMargin + grey(row) + "\n")
+	}
+	b.WriteString(farewellMargin + grey(windowBlank) + "\n")
+	for _, row := range wordmark {
+		b.WriteString(farewellMargin + grey(" | |  ") + text(row) + grey("  | |") + "\n")
+	}
+	b.WriteString(farewellMargin + grey(windowBlank) + "\n")
+	for _, row := range dumpsterBottom {
+		b.WriteString(farewellMargin + grey(row) + "\n")
 	}
 
 	tagline := Taglines[((in.Tagline%len(Taglines))+len(Taglines))%len(Taglines)]
