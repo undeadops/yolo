@@ -208,12 +208,12 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		agentTools = append(agentTools, e.delegateTool(turnState{modelRef: t.ModelRef, prompt: t.Prompt, live: live, ws: &ws}, ev), e.awaitTool())
 		promptHints = append(promptHints, e.delegateHint())
 	}
-	agent := fantasy.NewAgent(model,
+	agent := fantasy.NewAgent(model, append([]fantasy.AgentOption{
 		fantasy.WithSystemPrompt(SystemPrompt(e.Workspace, time.Now(), instructions.Format(e.Instructions()), promptHints...)),
 		fantasy.WithTools(agentTools...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(maxSteps)),
-	)
+	}, e.cacheOptions(providerID)...)...)
 	waiting := func(on bool) {
 		if ev.Waiting != nil {
 			ev.Waiting(on)

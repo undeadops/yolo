@@ -165,6 +165,14 @@ current model is marked; `/model omlx` limits it to one provider;
   line counts the wait (`waiting for the model 12s`), after 10 it adds that the
   model may still be loading, and one-shot mode prints the same as a note, then
   says how long the model took.
+- **Prompt caching:** requests to Claude mark the system prompt (which covers
+  the tools) and the last two messages for Anthropic's prompt cache, so each
+  turn reads the earlier conversation at the cached rate instead of paying for
+  it again; sub-agents on Claude do the same. For local servers that cache
+  prefixes (llama.cpp, oMLX), every request starts with exactly the bytes of the
+  one before it, within a turn, across turns and after a restart, so the server
+  can reuse its work. A test sends the requests and compares them byte for byte.
+  If your server still reprocesses everything, check its cache setting.
 - **Step limit:** a turn stops after 50 tool rounds (a model stuck in a loop)
   and says so.
 - **Per-model hints** in `provider.<id>.models.<model id>`:
