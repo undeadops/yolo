@@ -223,3 +223,17 @@ func TestEveryTableCommandIsHandled(t *testing.T) {
 		}
 	}
 }
+
+func TestMouseWheelScrollsTranscriptNotHistory(t *testing.T) {
+	m, _ := newModel(t)
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("mouse reporting is off, so the terminal turns the wheel into arrow keys")
+	}
+	m.vp.SetContent(strings.Repeat("line\n", 200))
+	m.vp.GotoBottom()
+	at := m.vp.YOffset()
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if m.vp.YOffset() >= at {
+		t.Fatalf("wheel up did not scroll: %d -> %d", at, m.vp.YOffset())
+	}
+}

@@ -166,6 +166,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.vp.ScrollUp(wheelLines)
+		case tea.MouseWheelDown:
+			m.vp.ScrollDown(wheelLines)
+		}
+		return m, nil
 	case tea.PasteMsg:
 		if !m.pasteTarget() {
 			return m, nil

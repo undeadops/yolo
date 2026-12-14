@@ -10,6 +10,7 @@ import (
 
 const (
 	scrollLines   = 3 // lines moved by shift+up and shift+down
+	wheelLines    = 3 // lines moved per mouse wheel notch
 	maxQueueShown = 3 // queued messages listed above the input before "+N more"
 )
 
