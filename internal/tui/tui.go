@@ -84,7 +84,12 @@ type Model struct {
 	now       func() time.Time
 	ctxTokens int
 
-	slashCmd *slashState // open slash-command popup above input (nil = closed)
+	// The slash popup is derived from the input text; these hold its cursor,
+	// its matches for the text it last saw, and the text esc closed it on.
+	slashCursor    int
+	slashSeen      string
+	slashRowsCache []slashRow
+	slashDismissed string
 }
 
 // Run starts the TUI and blocks until it exits, then reports the session it
@@ -303,8 +308,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.pending != nil {
 		return m, m.answerApproval(msg.String())
 	}
-	if m.slashCmd != nil {
-		return m, m.slashKeyDown(msg)
+	if cmd, used := m.slashKey(msg); used {
+		return m, cmd
 	}
 	switch msg.String() {
 	case "ctrl+c":
@@ -351,12 +356,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		return m, m.submit()
-	}
-	// Intercept '/' typed in an empty input: show the command popup.
-	text := msg.String()
-	if text == "/" && m.input.Value() == "" {
-		m.showSlashPopup()
-		return m, nil
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
@@ -848,6 +847,8 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.imageCommand(arg)
 	case "/skills":
 		m.skillsList()
+	case "/help":
+		m.notice(m.helpText())
 	case "/undo":
 		m.undoCommand(false, arg)
 	case "/redo":
@@ -860,9 +861,7 @@ func (m *Model) command(line string) tea.Cmd {
 		if cmd, ok := m.skillCommand(name, arg); ok {
 			return cmd
 		}
-		m.notice("commands: /model [provider[/model]]  /sessions  /resume <id>  /new  /tools  /compact  /undo  /redo  /skills  /consult [model] Q  /agents  /trust [SERVER|clear]  /image PATH  /mcp [reload|NAME]  /quit\n" +
-			"/NAME starts a skill (see /skills)\n" +
-			"enter sends, alt+enter adds a line, esc cancels a running turn, pgup/pgdn scroll, ctrl+t shows tool details, ctrl+v pastes an image")
+		m.notice("unknown command " + name + "\n" + m.helpText())
 	}
 	return nil
 }

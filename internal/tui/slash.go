@@ -2,380 +2,232 @@ package tui
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
-	"github.com/undeadops/yolo/internal/engine"
 	"github.com/undeadops/yolo/internal/skills"
 )
 
-// commandRow is a registered slash command with its description and whether it
-// takes arguments (when the user types nothing after /NAME).
-type commandRow struct {
-	name      string // bare name, without leading slash
-	takesArgs bool   // false means: enter runs it directly; true: insert and wait for args
-	desc      string // short description shown next to the name in popup
+// command is one built-in slash command. The table below feeds the popup, /help
+// and the unknown-command message, so they cannot disagree.
+type command struct {
+	name     string
+	usage    string // arguments, as shown after the name
+	desc     string
+	needsArg bool // enter inserts the name for typing instead of running it bare
+	group    string
 }
 
-// slashCommands lists all built-in slash commands with their descriptions.
-var slashCommands = []commandRow{
-	{"exit", true, "exits yolo"},
-	{"model", true, "select or change model (opens picker if no argument)"},
-	{"sessions", false, "list recent sessions"},
-	{"resume", true, "open a previous session by id (lists if no argument)"},
-	{"new", false, "start a fresh session"},
-	{"compact", false, "summarise older turns to reduce context size"},
-	{"undo", true, "remove a turn (optional number of turns)"},
-	{"redo", true, "re-add an undone turn"},
-	{"tools", false, "show or hide tool details in the transcript"},
-	{"consult", true, "ask another model (configured or explicit)"},
-	{"agents", false, "list configured consultant and sub-agents"},
-	{"trust", true, "manage which servers/tools are allowed without asking"},
-	{"image", true, "send an image file"},
-	{"mcp", true, "manage MCP servers (reload/restart/list)"},
-	{"skills", false, "list available skills"},
-	{"quit", true, "alias for exit"},
+var slashCommands = []command{
+	{"model", "[provider/model]", "pick or switch the model (opens a picker with no argument)", false, "Models"},
+	{"consult", "[provider/model] QUESTION", "ask another model, sending the conversation so far", true, "Models"},
+	{"sessions", "", "list recent sessions", false, "Sessions"},
+	{"resume", "<id>", "resume a session (lists recent ones with no id)", false, "Sessions"},
+	{"new", "", "start a fresh session", false, "Sessions"},
+	{"compact", "", "summarize older turns to free context", false, "Sessions"},
+	{"undo", "[force]", "revert the last turn's file changes", false, "Files"},
+	{"redo", "[force]", "re-apply the turn you undid", false, "Files"},
+	{"image", "PATH", "attach an image file to your next message", true, "Files"},
+	{"tools", "", "show or hide tool details (ctrl+t)", false, "Interface"},
+	{"agents", "", "list the consultant and sub-agents", false, "Interface"},
+	{"skills", "", "list available skills", false, "Interface"},
+	{"trust", "[SERVER|clear]", "choose which MCP servers run without asking", false, "Interface"},
+	{"mcp", "[reload|NAME]", "show, reload or restart MCP servers", false, "Interface"},
+	{"help", "", "show every command", false, "Interface"},
+	{"exit", "", "quit yolo (/quit works too)", false, "Interface"},
 }
 
-// slashState tracks an open popup listing available slash commands.
-type slashState struct {
-	filter    string // what the user typed after /, used for filtering
-	cursor    int    // cursor position into filtered list (index 0 = top)
-	available []displayRow
-	showHelp  string // non-empty = render help text instead of command list
+// popupRows is how many commands the popup shows at once.
+const popupRows = 8
+
+// slashRow is one line of the popup.
+type slashRow struct {
+	name, usage, desc string
+	needsArg          bool
 }
 
-type displayRow struct {
-	commandRow
-	noArgsHint string // "(no args)" or empty for commands that take arguments
-}
-
-// newSlashState creates a popup state showing all commands (no filter).
-func newSlashState() *slashState {
-	return &slashState{filter: "", cursor: 0}
-}
-
-func (m *Model) showSlashPopup() {
-	m.slashCmd = newSlashState()
-	m.slashCmd.rebuild(m.modelRef, m.eng)
-}
-
-func (m *Model) hideSlashPopup() {
-	m.slashCmd = nil
-}
-
-func (s *slashState) rebuild(modelRef string, eng *engine.Engine) {
-	// Build a list of all available command names: built-ins + skills.
-	builtInNames := make(map[string]bool)
-	for _, c := range slashCommands {
-		builtInNames[c.name] = true
+// slashFilter returns what the user has typed after the slash, and whether the
+// popup applies: the input is a single word starting with "/", nothing is
+// running or being asked, and the user has not pressed esc on this text.
+func (m *Model) slashFilter() (string, bool) {
+	v := m.input.Value()
+	closed := !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \n\t") ||
+		m.busy() || m.picker != nil || m.question != nil || m.pending != nil || v == m.slashDismissed
+	if closed {
+		m.slashRowsCache = nil // the next time it opens, look at the skills again
+		return "", false
 	}
+	return v[1:], true
+}
 
-	all := make([]string, 0, len(slashCommands)+20)
+// slashMatches lists the commands and user skills that match filter, exact name
+// first, then names that start with it, then names that contain it. Built-in
+// names win over skills with the same name.
+func (m *Model) slashMatches(filter string) []slashRow {
+	all := make([]slashRow, 0, len(slashCommands)+8)
+	taken := map[string]bool{}
 	for _, c := range slashCommands {
-		all = append(all, c.name)
+		all = append(all, slashRow{c.name, c.usage, c.desc, c.needsArg})
+		taken[c.name] = true
 	}
-
-	// Pull dynamic skill names.
-	if eng != nil {
-		for _, sk := range eng.Skills() {
-			name := strings.ToLower(sk.Name)
-			if !builtInNames[name] && name != "help" {
-				all = append(all, name)
-			}
+	for _, s := range skills.ForUser(m.eng.Skills()) {
+		if taken[s.Name] {
+			continue
+		}
+		desc := s.Description
+		if len(desc) > 90 {
+			desc = desc[:90] + "…"
+		}
+		all = append(all, slashRow{s.Name, "", desc + " (skill)", false})
+	}
+	f := strings.ToLower(filter)
+	rank := func(name string) int {
+		n := strings.ToLower(name)
+		switch {
+		case n == f:
+			return 0
+		case strings.HasPrefix(n, f):
+			return 1
+		case strings.Contains(n, f):
+			return 2
+		}
+		return -1
+	}
+	var out []slashRow
+	for _, r := range all {
+		if rank(r.name) >= 0 {
+			out = append(out, r)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i].name) < rank(out[j].name) })
+	return out
+}
 
-	// Always include a virtual help entry (not subject to filtering).
-	all = append(all, "help")
-
-	sort.Strings(all)
-
-	s.available = nil
-	for _, name := range all {
-		prefix := strings.ToLower(s.filter)
-		if prefix == "" || strings.Contains(name, prefix) {
-			row := displayRow{}
-			// find built-in description by name.
-			for _, c := range slashCommands {
-				if c.name == name {
-					row.commandRow = c
-					break
-				}
-			}
-			if row.name == "" {
-				// it's a skill, give a generic description.
-				if eng != nil {
-					for _, sk := range eng.Skills() {
-						skName := strings.ToLower(sk.Name)
-						if skName == name {
-							desc := sk.Description
-							if len(desc) > 80 {
-								desc = desc[:80] + "…"
-							}
-							row.desc = desc
-							break
-						}
-					}
-				}
-			}
-			if row.takesArgs {
-				row.noArgsHint = ""
-			} else {
-				row.noArgsHint = " (no args)"
-			}
-			s.available = append(s.available, row)
+// slashOpen returns the rows to show, with the cursor kept in range and moved
+// back to the top whenever the typed text changes.
+func (m *Model) slashOpen() ([]slashRow, bool) {
+	filter, ok := m.slashFilter()
+	if !ok {
+		return nil, false
+	}
+	if m.slashSeen != filter || m.slashRowsCache == nil {
+		m.slashSeen, m.slashCursor = filter, 0
+		m.slashRowsCache = m.slashMatches(filter)
+		if m.slashRowsCache == nil {
+			m.slashRowsCache = []slashRow{}
 		}
 	}
-
-	// Clamp cursor.
-	s.cursor = 0
-	if len(s.available) > 0 {
-		s.cursor = min(len(s.available)-1, s.cursor)
-	}
+	return m.slashRowsCache, true
 }
 
-func (s *slashState) move(delta int) {
-	if len(s.available) == 0 {
-		return
+// slashKey handles a key while the popup is open. It reports whether it used
+// the key; anything else goes to the input as usual, so typing, backspace and
+// paste keep working.
+func (m *Model) slashKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	rows, ok := m.slashOpen()
+	if !ok {
+		return nil, false
 	}
-	s.cursor = (s.cursor + delta + len(s.available)) % len(s.available)
+	n := len(rows)
+	switch msg.String() {
+	case "up", "shift+tab":
+		if n > 0 {
+			m.slashCursor = (m.slashCursor - 1 + n) % n
+		}
+		return nil, true
+	case "down":
+		if n > 0 {
+			m.slashCursor = (m.slashCursor + 1) % n
+		}
+		return nil, true
+	case "tab": // fill in the name and keep typing arguments
+		if n > 0 {
+			m.input.SetValue("/" + rows[m.slashCursor].name + " ")
+		}
+		return nil, true
+	case "esc":
+		m.slashDismissed = m.input.Value()
+		return nil, true
+	case "enter":
+		if n == 0 {
+			return nil, false // not a known name: let submit handle it
+		}
+		r := rows[m.slashCursor]
+		if r.needsArg {
+			m.input.SetValue("/" + r.name + " ")
+			return nil, true
+		}
+		line := "/" + r.name
+		m.input.Reset()
+		m.history.add(histEntry{text: line})
+		return m.command(line), true
+	}
+	return nil, false
 }
 
-// selected returns the bare name of the currently selected command, or "" if
-// no popup items exist.
-func (s *slashState) selected() string {
-	if s.cursor < 0 || s.cursor >= len(s.available) {
+// slashPanel renders the popup, to sit just above the input.
+func (m *Model) slashPanel(width int) string {
+	rows, ok := m.slashOpen()
+	if !ok {
 		return ""
 	}
-	return "/" + s.available[s.cursor].name
+	onPop := func(c interface{ RGBA() (r, g, b, a uint32) }) lipgloss.Style {
+		return lipgloss.NewStyle().Foreground(c).Background(colPopout)
+	}
+	if len(rows) == 0 {
+		return bar(onPop(colDim).Render("no command matches; enter sends it as it is"), width, colPopoutBar)
+	}
+	start := 0
+	if m.slashCursor >= popupRows {
+		start = m.slashCursor - popupRows + 1
+	}
+	end := min(start+popupRows, len(rows))
+	nameWidth := 0
+	for _, r := range rows[start:end] {
+		nameWidth = max(nameWidth, len(r.name+" "+r.usage))
+	}
+	var lines []string
+	for i := start; i < end; i++ {
+		r := rows[i]
+		label := strings.TrimSpace(r.name + " " + r.usage)
+		label += strings.Repeat(" ", max(nameWidth-len(label), 0))
+		marker, style := "  ", onPop(colText)
+		if i == m.slashCursor {
+			marker, style = "› ", onPop(colAccent).Bold(true)
+		}
+		room := width - 4 - lipgloss.Width(marker+"/"+label) - 2 // bar, padding, gap
+		desc := ansi.Truncate(r.desc, max(room, 0), "…")
+		lines = append(lines, style.Render(marker+"/"+label)+onPop(colDim).Render("  "+desc))
+	}
+	hint := "↑/↓ choose · enter run · tab complete · esc close"
+	if len(rows) > popupRows {
+		hint = strings.Replace(hint, "·", "· "+strconv.Itoa(m.slashCursor+1)+"/"+strconv.Itoa(len(rows))+" ·", 1)
+	}
+	lines = append(lines, onPop(colDim).Render(hint))
+	return bar(strings.Join(lines, "\n"), width, colPopoutBar)
 }
 
-// selectedTakesArgs reports whether the currently selected command expects
-// user-typed arguments after its name.
-func (s *slashState) selectedTakesArgs() bool {
-	row := s.selected()
+// helpText lists every command, grouped, plus the user's skills.
+func (m *Model) helpText() string {
+	var b strings.Builder
+	group := ""
 	for _, c := range slashCommands {
-		if "/"+c.name == row {
-			return c.takesArgs
+		if c.group != group {
+			group = c.group
+			b.WriteString("\n" + group + ":")
+		}
+		b.WriteString("\n  /" + strings.TrimSpace(c.name+" "+c.usage) + "  " + c.desc)
+	}
+	if list := skills.ForUser(m.eng.Skills()); len(list) > 0 {
+		b.WriteString("\nSkills (type /name to start one):")
+		for _, s := range list {
+			b.WriteString("\n  /" + s.Name)
 		}
 	}
-	return true // skills take arguments (text to feed them)
-}
-
-// popDown renders the popup as a block of lines.
-func (s *slashState) view(width int, maxLines int) string {
-	if s.showHelp != "" {
-		return bar(s.showHelp, width, colPopoutBar)
-	}
-
-	onPopout := func(c interface{ RGBA() (r, g, b, a uint32) }) lipgloss.Style {
-		return lipgloss.NewStyle().Foreground(c).Background(colPopout)
-	}
-
-	lines := []string{
-		onPopout(colText).Bold(true).Render("Slash commands"),
-	}
-
-	for _, c := range s.available {
-		line := "  /" + c.name
-		if c.noArgsHint != "" {
-			line += onPopout(colDim).Render(c.noArgsHint)
-		} else if c.desc != "" {
-			line += " · " + onPopout(colDim).Render(c.desc)
-		}
-		lines = append(lines, line)
-	}
-
-	if len(s.available) == 0 {
-		lines = append(lines, "  no slash commands match")
-	}
-
-	maxLines = max(0, min(maxLines-1, len(lines))) // leave 1 line for the gap
-	out := make([]string, 0, maxLines)
-	for i := 0; i < maxLines; i++ {
-		out = append(out, lines[i])
-	}
-
-	return bar(strings.Join(out, "\n"), width, colPopoutBar)
-}
-
-// slashKeyDown handles keypresses when the slash popup is open.
-func (m *Model) slashKeyDown(msg tea.KeyPressMsg) tea.Cmd {
-	sl := m.slashCmd
-	if sl == nil {
-		return nil
-	}
-
-	key := msg.String()
-
-	switch key {
-	case "esc", "ctrl+c":
-		m.hideSlashPopup()
-		return nil
-	case "up", "k", "shift+tab":
-		sl.move(-1)
-		return nil
-	case "down", "j", "tab":
-		sl.move(1)
-		return nil
-	case "enter":
-		if len(sl.available) == 0 {
-			m.hideSlashPopup()
-			return nil
-		}
-		cmdName := sl.selected() // "/name"
-
-		// Special case: show the full help panel.
-		if cmdName == "/help" {
-			sl.showHelp = m.slashHelpView(m.width, 25)
-			return nil
-		}
-
-		m.hideSlashPopup()
-
-		takesArgs := sl.selectedTakesArgs()
-		if takesArgs {
-			// Insert the command name into input, leave ready for arguments.
-			m.input.SetValue(cmdName)
-			return nil
-		}
-
-		// No arguments: submit directly.
-		m.history.add(histEntry{text: cmdName})
-		return m.command(cmdName)
-	case "backspace":
-		if sl.filter == "" {
-			m.hideSlashPopup()
-			return nil
-		}
-		r := []rune(sl.filter)
-		sl.filter = string(r[:len(r)-1])
-		sl.cursor = 0
-		sl.rebuild(m.modelRef, m.eng)
-		return nil
-	default:
-		if len(key) == 1 {
-			sl.filter += key
-			sl.cursor = 0
-			sl.rebuild(m.modelRef, m.eng)
-		}
-	}
-	return nil
-}
-
-// slashHelpView renders the full help panel.
-func (m *Model) slashHelpView(width int, maxLines int) string {
-	onPopout := func(c interface{ RGBA() (r, g, b, a uint32) }) lipgloss.Style {
-		return lipgloss.NewStyle().Foreground(c).Background(colPopout)
-	}
-
-	lines := []string{
-		onPopout(colText).Bold(true).Render("Slash commands"),
-		onPopout(colDim).Render("(type /<name> to start one)"),
-	}
-
-	// Category headings.
-	type cat struct {
-		name  string
-		items []commandRow
-	}
-
-	cats := []cat{
-		{"Exit", []commandRow{slashCommands[0]}},                                         // exit
-		{"Models", slashCommands[1:2]},                                                   // model, tools
-		{"Sessions", []commandRow{slashCommands[2], slashCommands[3], slashCommands[4]}}, // sessions, resume, new
-		{"Turns", []commandRow{slashCommands[5], slashCommands[6], slashCommands[7]}},    // compact, undo, redo
-		{"Transcript", []commandRow{slashCommands[8]}},                                   // tools
-		{"Consult", []commandRow{slashCommands[9]}},                                      // consult
-		{"Agents & Trust", []commandRow{slashCommands[10], slashCommands[11]}},           // agents, trust
-		{"Extras", slashCommands[12:16]},                                                 // image, mcp, skills, quit
-	}
-
-	for _, cat := range cats {
-		lines = append(lines, onPopout(colText).Bold(true).Render(cat.name))
-		for _, item := range cat.items {
-			var line string
-			switch item.name {
-			case "exit":
-				line = "  /" + item.name + " <code> — exits yolo with a tagline and continue command (see README)"
-			case "model":
-				line = "  /" + item.name + " [<provider/model>] — select or change model (opens a picker if no argument)"
-			case "sessions":
-				line = "  /" + item.name + " — list recent sessions (id, date, title)"
-			case "resume":
-				line = "  /" + item.name + " <id> — resume a specific session (lists recent if no id)"
-			case "new":
-				line = "  /" + item.name + " — start a fresh session (history, blocks cleared)"
-			case "compact":
-				line = "  /" + item.name + " — summarise older turns to reduce context size (uses the same model)"
-			case "undo":
-				line = "  /" + item.name + " [<N>] — remove a turn from the session (optional undo count)"
-			case "redo":
-				line = "  /" + item.name + " [<N>] — re-add an undone turn"
-			case "tools":
-				line = "  /" + item.name + " — toggle showing/hiding tool call details in the transcript (ctrl+t)"
-			case "consult":
-				line = "  /" + item.name + " [provider/model] QUESTION — ask another model (configured or explicit)"
-			case "agents":
-				line = "  /" + item.name + " — list configured consultant and sub-agents (see README for setup)"
-			case "trust":
-				line = "  /" + item.name + " [SERVER|N|clear] — manage which servers/tools are allowed without asking"
-			case "image":
-				line = "  /" + item.name + " <path> — send an image file (png, jpg, gif, webp)"
-			case "mcp":
-				line = "  /" + item.name + " [reload|restart NAME] — manage MCP server connections (see README)"
-			case "skills":
-				line = "  /" + item.name + " — list available skills (type /<skillname> to start one)"
-			case "quit":
-				line = "  /" + item.name + " <code> — alias for exit (see README)"
-			default:
-				line = "  /" + item.name + " — skill (see /skills)"
-			}
-			lines = append(lines, line)
-		}
-		lines = append(lines, "")
-	}
-
-	// Dynamic skills.
-	skillList := m.eng.Skills()
-	var skillNames []string
-	for _, sk := range skillList {
-		skillNames = append(skillNames, strings.ToLower(sk.Name))
-	}
-	sort.Strings(skillNames)
-
-	if len(skillNames) > 0 {
-		lines = append(lines, onPopout(colText).Bold(true).Render("Skills"))
-		for _, sn := range skillNames {
-			line := "  /" + sn
-			if len(sn) <= 40 {
-				line += " — "
-			} else {
-				sk, ok := skills.Find(skillList, sn)
-				if ok {
-					d := sk.Description
-					if len(d) > 40 {
-						d = d[:40] + "…"
-					}
-					line += d
-				} else {
-					line += " (see /skills)"
-				}
-			}
-			lines = append(lines, line)
-		}
-		lines = append(lines, "")
-	}
-
-	lines = append(lines, dimStyle.Render("↑/↓ select · enter inserts or runs — esc dismiss"))
-
-	// Trim to maxLines.
-	if len(lines) > maxLines-2 { // leave room for status/padding
-		lines = lines[:maxLines-2]
-	}
-
-	return strings.Join(lines, "\n")
+	b.WriteString("\n\nenter sends, alt+enter adds a line, esc cancels a running turn, shift+up/down scroll, ctrl+t shows tool details, ctrl+v pastes an image")
+	return "commands:" + b.String()
 }

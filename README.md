@@ -208,6 +208,13 @@ latest. The status line says `scrolled up` while you are above the newest
 output, and new output does not pull you down. yolo does not capture the mouse,
 so selecting and copying text works as usual.
 
+**Slash commands:** type `/` and a list of commands (and your skills) opens
+just above the input box, filtering as you type, so the box keeps showing what
+you typed. `↑`/`↓` choose, `enter` runs the command (or fills in its name when it
+needs an argument, such as `/image`), `tab` fills in the name so you can add
+arguments, `esc` closes the list. `/help` lists every command. The list stays
+closed while a turn is running.
+
 **Typing while it works:** `enter` while a turn is running queues the message
 above the input (`queued ...`). It reaches the model at the next step boundary
 of the running turn, right after the current tool results, so you can change
