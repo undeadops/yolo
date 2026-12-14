@@ -85,18 +85,12 @@ func (m *Model) View() tea.View {
 	if m.pending != nil { // the prompt sits just above the input, where it is noticed
 		body = withPanel(body, m.approvalPanel(m.width, m.vp.Height()))
 	}
+	if panel := m.slashPanel(m.width); panel != "" { // just above the input, over the transcript
+		body = withPanel(body, panel)
+	}
 	var v tea.View
 	v.AltScreen = true
-
-	// If the slash popup is open, render it between status and prompt.
-	prompt := m.promptBox(m.width)
-	status := m.statusLine(m.width)
-	if m.slashCmd != nil {
-		gap := "\n"
-		popupContent := m.slashCmd.view(m.width, 6) // up to 6 lines of commands
-		prompt = gap + popupContent + "\n" + prompt
-	}
-	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, prompt, status))
+	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, m.promptBox(m.width), m.statusLine(m.width)))
 	return v
 }
 
