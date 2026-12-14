@@ -90,6 +90,9 @@ func (m *Model) View() tea.View {
 	}
 	var v tea.View
 	v.AltScreen = true
+	// Without mouse reporting the terminal turns the wheel into arrow keys,
+	// which recall input history instead of scrolling. Hold shift to select text.
+	v.MouseMode = tea.MouseModeCellMotion
 	v.SetContent(lipgloss.JoinVertical(lipgloss.Left, body, m.promptBox(m.width), m.statusLine(m.width)))
 	return v
 }
