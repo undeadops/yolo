@@ -262,9 +262,15 @@ request stays the same from turn to turn and prefix caches keep hitting; the
 transcript keeps the full output. On Claude, if the session sat idle past the
 5-minute cache lifetime, the threshold halves, since the cache is gone and
 shrinking the prompt costs nothing extra.
-This needs a known window (see above), and it happens between turns: a single
-turn that grows past the window on its own, through very large tool results, is
-not compacted midway.
+
+Compaction and pruning need a known window (see above). Compaction also happens
+inside a turn: when tool results push a running request past the same
+threshold, yolo first stubs old tool results as above (past the prune
+threshold, keeping the newest 5 whole), and only if that is not enough
+summarizes everything older than the newest 25% of the window (earlier history
+and this turn's early steps, but not your prompt, which stays as you wrote it). Only what is sent changes; the saved session
+keeps every message, and the next turn compacts it as usual. If the summary
+fails, the turn goes on without it.
 
 Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to
 `[Pasted text #1 +12 lines]`. The model still receives the full text; the
@@ -279,7 +285,7 @@ in the config turns it off.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/context`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 

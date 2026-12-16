@@ -845,6 +845,8 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.mcpCommand(arg)
 	case "/compact":
 		return m.compactCommand()
+	case "/context":
+		m.contextCommand()
 	case "/consult":
 		return m.consultCommand(arg)
 	case "/agents":

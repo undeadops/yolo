@@ -116,12 +116,7 @@ func (h liveHistory) withoutImages() liveHistory {
 func (h liveHistory) messages() []fantasy.Message {
 	var out []fantasy.Message
 	if h.summary != "" {
-		out = append(out,
-			fantasy.NewUserMessage(fmt.Sprintf(summaryFraming, h.summary)),
-			fantasy.Message{Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{
-				fantasy.TextPart{Text: "Understood. I have the summary of our earlier work and will continue from it."},
-			}},
-		)
+		out = append(out, summaryExchange(h.summary)...)
 	}
 	for _, r := range h.rows {
 		out = append(out, r.Message)
