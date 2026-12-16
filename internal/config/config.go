@@ -65,12 +65,35 @@ type Compaction struct {
 	Disabled    bool `json:"disabled"`
 	AtPercent   int  `json:"atPercent"`   // summarize when the context passes this share of the window
 	KeepPercent int  `json:"keepPercent"` // share of the window of newest turns kept as they are
+
+	// PruneAtPercent is when old tool results are replaced by short stubs, so
+	// summarizing is needed less often. KeepToolResults is how many of the
+	// newest results stay whole. NoPrune turns pruning off.
+	NoPrune         bool `json:"noPrune"`
+	PruneAtPercent  int  `json:"pruneAtPercent"`
+	KeepToolResults int  `json:"keepToolResults"`
 }
 
 const (
 	DefaultCompactAt   = 80
 	DefaultCompactKeep = 25
+	DefaultPruneAt     = 60
+	DefaultKeepResults = 5
 )
+
+// PruneSettings returns the effective prune threshold and how many of the
+// newest tool results stay whole.
+func (c Compaction) PruneSettings() (atPercent, keepResults int) {
+	atPercent, keepResults = c.PruneAtPercent, c.KeepToolResults
+	at, _ := c.Thresholds()
+	if atPercent < 5 || atPercent >= at {
+		atPercent = min(DefaultPruneAt, at-10)
+	}
+	if keepResults < 1 {
+		keepResults = DefaultKeepResults
+	}
+	return atPercent, keepResults
+}
 
 // Thresholds returns the effective percentages, applying defaults and
 // ignoring values that make no sense.

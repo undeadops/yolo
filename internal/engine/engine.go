@@ -202,6 +202,7 @@ func (e *Engine) Run(ctx context.Context, t Turn, ev Events) (Result, error) {
 		}
 		live = live.withoutImages()
 	}
+	live = e.pruneIfFull(t.SessionID, providerID, t.Prompt, live, window)
 	live = e.compactIfFull(ctx, t, live, model, window, ev)
 	history := fitHistory(live.messages(), t.Prompt, window, ev)
 	maxSteps := hints.MaxSteps
