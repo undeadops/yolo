@@ -265,9 +265,10 @@ shrinking the prompt costs nothing extra.
 
 Compaction and pruning need a known window (see above). Compaction also happens
 inside a turn: when tool results push a running request past the same
-threshold, everything older than the newest 25% of the window (earlier history
-and this turn's early steps, but not your prompt, which stays as you wrote it)
-is summarized for the next step. Only what is sent changes; the saved session
+threshold, yolo first stubs old tool results as above (past the prune
+threshold, keeping the newest 5 whole), and only if that is not enough
+summarizes everything older than the newest 25% of the window (earlier history
+and this turn's early steps, but not your prompt, which stays as you wrote it). Only what is sent changes; the saved session
 keeps every message, and the next turn compacts it as usual. If the summary fails, the turn goes on without it.
 
 Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to

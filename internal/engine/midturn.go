@@ -11,7 +11,8 @@ import (
 )
 
 // midTurn summarizes the older part of a request inside a running turn, when
-// tool results make it outgrow the window between two steps. It changes only
+// tool results make it outgrow the window between two steps. It first stubs
+// old tool results, and summarizes only if that is not enough. It changes only
 // what is sent: the turn's messages are saved in full when it ends, and the
 // next turn's own compaction folds them into a stored summary.
 //
@@ -20,14 +21,17 @@ import (
 type midTurn struct {
 	window     int
 	atPercent  int
+	pruneAt    int // percent of the window; 0 turns pruning off
+	keepWhole  int // newest tool results never pruned
 	keepTokens int
 	historyLen int // messages loaded before this turn's prompt
 	summarize  func(ctx context.Context, prior string, old []session.Row) (string, error)
 	notice     func(string)
 
+	pruneIdx int    // tool results in messages up to this index are stubbed; 0 if none
 	summary  string // what is folded so far; "" until the first fold
 	cut      int    // index in the step's messages where the kept tail begins
-	foldedAt int    // len(opts.Steps) when the last fold happened
+	foldedAt int    // len(opts.Steps) when the request last shrank
 	gaveUp   bool   // a summary failed; stop trying for the rest of the turn
 	folds    int
 }
@@ -42,11 +46,20 @@ func (m *midTurn) prepare(ctx context.Context, opts fantasy.PrepareStepFunctionO
 	if promptIdx >= len(msgs) || msgs[promptIdx].Role != fantasy.MessageRoleUser {
 		return ctx, fantasy.PrepareStepResult{Messages: msgs}, nil
 	}
-	view := m.view(msgs, offset, promptIdx)
-	if m.gaveUp || !m.overLimit(view, opts) {
+	pruned := m.pruned(msgs)
+	view := m.view(pruned, offset, promptIdx)
+	if m.pruneAt > 0 && m.overLimit(view, opts, m.pruneAt) {
+		if mark := pruneMessageMark(msgs, m.keepWhole); mark > m.pruneIdx {
+			m.pruneIdx, m.foldedAt = mark, len(opts.Steps)
+			pruned = m.pruned(msgs)
+			view = m.view(pruned, offset, promptIdx)
+			m.notice(fmt.Sprintf("context was filling up: pruned old tool results mid-turn; about %d tokens now", local.EstimateTokens(view)+requestOverhead))
+		}
+	}
+	if m.gaveUp || !m.overLimit(view, opts, m.atPercent) {
 		return ctx, fantasy.PrepareStepResult{Messages: view}, nil
 	}
-	cut := m.chooseCut(msgs, promptIdx)
+	cut := m.chooseCut(pruned, promptIdx)
 	if cut <= 0 {
 		return ctx, fantasy.PrepareStepResult{Messages: view}, nil
 	}
@@ -63,9 +76,36 @@ func (m *midTurn) prepare(ctx context.Context, opts fantasy.PrepareStepFunctionO
 	}
 	m.summary, m.cut, m.foldedAt = summary, cut, len(opts.Steps)
 	m.folds++
-	view = m.view(msgs, offset, promptIdx)
+	view = m.view(pruned, offset, promptIdx)
 	m.notice(fmt.Sprintf("context was filling up: summarized %d messages mid-turn; about %d tokens now", len(old), local.EstimateTokens(view)+requestOverhead))
 	return ctx, fantasy.PrepareStepResult{Messages: view}, nil
+}
+
+// pruned returns the step's messages with old tool results stubbed.
+func (m *midTurn) pruned(msgs []fantasy.Message) []fantasy.Message {
+	if m.pruneIdx <= 0 {
+		return msgs
+	}
+	out := append([]fantasy.Message(nil), msgs...)
+	for i := 0; i <= m.pruneIdx && i < len(out); i++ {
+		out[i] = stubToolResults(out[i])
+	}
+	return out
+}
+
+// pruneMessageMark returns the index of the newest message that may be
+// stubbed while the newest keep tool results stay whole; 0 if none.
+func pruneMessageMark(msgs []fantasy.Message, keep int) int {
+	seen := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if !hasToolResult(msgs[i]) {
+			continue
+		}
+		if seen++; seen > keep {
+			return i
+		}
+	}
+	return 0
 }
 
 // view is what the model is sent: the system prompt, the summary standing in
@@ -80,13 +120,13 @@ func (m *midTurn) view(msgs []fantasy.Message, offset, promptIdx int) []fantasy.
 	return append(out, msgs[m.cut:]...)
 }
 
-func (m *midTurn) overLimit(view []fantasy.Message, opts fantasy.PrepareStepFunctionOptions) bool {
+func (m *midTurn) overLimit(view []fantasy.Message, opts fantasy.PrepareStepFunctionOptions, percent int) bool {
 	used := local.EstimateTokens(view) + requestOverhead
 	if n := len(opts.Steps); n > m.foldedAt && n > 0 {
 		u := opts.Steps[n-1].Usage
 		used = max(used, int(u.InputTokens+u.CacheReadTokens+u.CacheCreationTokens+u.OutputTokens))
 	}
-	return used*100 > m.window*m.atPercent
+	return used*100 > m.window*percent
 }
 
 // chooseCut picks where the kept tail begins: the start of the oldest
@@ -135,8 +175,12 @@ func (e *Engine) newMidTurn(model fantasy.LanguageModel, window, historyLen int,
 		return nil
 	}
 	at, keep := e.Config.Compact.Thresholds()
+	pruneAt, keepWhole := e.Config.Compact.PruneSettings()
+	if e.Config.Compact.NoPrune {
+		pruneAt = 0
+	}
 	return &midTurn{
-		window: window, atPercent: at, keepTokens: window * keep / 100, historyLen: historyLen,
+		window: window, atPercent: at, pruneAt: pruneAt, keepWhole: keepWhole, keepTokens: window * keep / 100, historyLen: historyLen,
 		summarize: func(ctx context.Context, prior string, old []session.Row) (string, error) {
 			return e.summarize(ctx, model, prior, old, window)
 		},

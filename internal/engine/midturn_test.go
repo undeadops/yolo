@@ -182,3 +182,72 @@ func TestTurnSummarizesMidTurnThroughTheAgentLoop(t *testing.T) {
 		t.Errorf("stored %d messages, want the full 6 (prompt, 2 calls, 2 results, answer)", len(rows))
 	}
 }
+
+func TestMidTurnPrunesBeforeSummarizing(t *testing.T) {
+	m, notices := newTestMidTurn(func(string, []session.Row) (string, error) {
+		t.Fatal("summarized though pruning was enough")
+		return "", nil
+	})
+	m.pruneAt, m.keepWhole = 60, 2
+	msgs := turnMessages(6, 4000) // about 6000 tokens of results; two whole results leave about 5000 in all
+	got := stepFor(m, msgs, 6)
+	if len(got) != len(msgs) {
+		t.Fatalf("pruning must not drop messages: %d != %d", len(got), len(msgs))
+	}
+	stubs, whole := 0, 0
+	for _, msg := range got {
+		for _, part := range msg.Content {
+			if p, ok := part.(fantasy.ToolResultPart); ok {
+				if strings.HasPrefix(toolOutputText(p), prunedStubPrefix) {
+					stubs++
+				} else {
+					whole++
+				}
+			}
+		}
+	}
+	if stubs != 4 || whole != 2 {
+		t.Errorf("stubs %d, whole %d; want 4 and 2", stubs, whole)
+	}
+	if len(*notices) != 1 || !strings.Contains((*notices)[0], "pruned") {
+		t.Errorf("notices = %v", *notices)
+	}
+}
+
+func TestMidTurnPruneIsStableOnLaterSteps(t *testing.T) {
+	m, _ := newTestMidTurn(func(string, []session.Row) (string, error) { return "SUM", nil })
+	m.pruneAt, m.keepWhole = 60, 2
+	msgs := turnMessages(6, 4000)
+	first := stepFor(m, msgs, 6)
+	second := stepFor(m, append(append([]fantasy.Message(nil), msgs...), asst("call"), toolMsg(100)), 7)
+	for i := range first {
+		a := first[i].Content[0]
+		b := second[i].Content[0]
+		if pa, ok := a.(fantasy.ToolResultPart); ok {
+			if toolOutputText(pa) != toolOutputText(b.(fantasy.ToolResultPart)) {
+				t.Fatalf("message %d changed on the next step; the prefix would not cache", i)
+			}
+		}
+	}
+}
+
+func TestMidTurnSummarizesWhenPruningIsNotEnough(t *testing.T) {
+	calls := 0
+	m, notices := newTestMidTurn(func(string, []session.Row) (string, error) { calls++; return "SUM", nil })
+	m.pruneAt, m.keepWhole = 60, 5 // five whole results are still over the limit
+	got := stepFor(m, turnMessages(6, 6000), 6)
+	if calls != 1 || len(*notices) != 2 {
+		t.Errorf("calls %d, notices %v", calls, *notices)
+	}
+	if !strings.Contains(got[1].Content[0].(fantasy.TextPart).Text, "SUM") {
+		t.Error("expected the summary after pruning")
+	}
+}
+
+func TestStubbingTwiceChangesNothing(t *testing.T) {
+	once := stubToolResults(toolMsg(500))
+	twice := stubToolResults(once)
+	if toolOutputText(once.Content[0].(fantasy.ToolResultPart)) != toolOutputText(twice.Content[0].(fantasy.ToolResultPart)) {
+		t.Error("a stub was stubbed again, and its byte count changed")
+	}
+}

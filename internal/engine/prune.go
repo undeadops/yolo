@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"charm.land/fantasy"
@@ -40,7 +41,7 @@ func stubToolResults(m fantasy.Message) fantasy.Message {
 	var content []fantasy.MessagePart
 	for i, part := range m.Content {
 		p, ok := part.(fantasy.ToolResultPart)
-		if !ok {
+		if !ok || strings.HasPrefix(toolOutputText(p), prunedStubPrefix) {
 			continue
 		}
 		if content == nil {
