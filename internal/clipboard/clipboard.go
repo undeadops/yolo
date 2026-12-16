@@ -161,3 +161,30 @@ func pickImageType(list string) string {
 	}
 	return first
 }
+
+// WriteText puts text on the system clipboard using the platform's own tool.
+// It returns an error when no tool is available; callers may still have sent
+// the text to the terminal, which can set the clipboard itself.
+func WriteText(ctx context.Context, text string) error {
+	return writeText(ctx, runtime.GOOS, text)
+}
+
+func writeText(ctx context.Context, goos, text string) error {
+	var cmds [][]string
+	switch goos {
+	case "darwin":
+		cmds = [][]string{{"pbcopy"}}
+	default:
+		cmds = [][]string{{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"}}
+	}
+	for _, c := range cmds {
+		path, err := exec.LookPath(c[0])
+		if err != nil {
+			continue
+		}
+		cmd := exec.CommandContext(ctx, path, c[1:]...)
+		cmd.Stdin = strings.NewReader(text)
+		return cmd.Run()
+	}
+	return ErrUnsupported
+}

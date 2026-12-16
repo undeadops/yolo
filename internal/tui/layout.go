@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/undeadops/yolo/internal/config"
 )
@@ -63,9 +64,11 @@ func (m *Model) refresh() {
 	}
 	m.dirty = false
 	atBottom := m.vp.AtBottom()
-	m.vp.SetContent(render(m.blocks, renderOpts{
+	content := render(m.blocks, renderOpts{
 		width: m.width, showTools: m.showTools, busy: m.busy(), md: &m.md,
-	}))
+	})
+	m.vp.SetContent(content)
+	m.plain = strings.Split(ansi.Strip(content), "\n")
 	if atBottom {
 		m.vp.GotoBottom()
 	}
@@ -75,7 +78,7 @@ func (m *Model) View() tea.View {
 	if !m.ready {
 		return tea.NewView("starting…")
 	}
-	body := m.vp.View()
+	body := m.highlight(m.vp.View())
 	switch {
 	case m.picker != nil:
 		body = m.picker.view(m.width, m.vp.Height())
@@ -154,6 +157,12 @@ func (m *Model) statusLine(width int) string {
 			left += "  ·  "
 		}
 		left += hint
+	}
+	if m.flash != "" {
+		if left != "" {
+			left += "  ·  "
+		}
+		left += dimStyle.Render(m.flash)
 	}
 	right := boldStyle.Render("/help") + " " + dimStyle.Render("commands")
 	if m.eng.MCP != nil {

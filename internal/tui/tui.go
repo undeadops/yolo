@@ -57,6 +57,9 @@ type Model struct {
 
 	blocks   []block
 	vp       viewport.Model
+	plain    []string  // the transcript's lines without colors, for selecting
+	sel      selection // text picked with the mouse
+	flash    string    // a short note in the status line, until the next key
 	input    textarea.Model
 	history  inputHistory    // inputs the up arrow recalls
 	steer    engine.Steering // messages typed while a turn runs, for the engine to take
@@ -165,7 +168,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
+		m.sel, m.flash = selection{}, ""
 		return m.handleKey(msg)
+	case tea.MouseClickMsg:
+		m.flash = ""
+		return m, m.mouseClick(msg)
+	case tea.MouseMotionMsg:
+		m.mouseMotion(msg)
+		return m, nil
+	case tea.MouseReleaseMsg:
+		return m, m.mouseRelease(msg)
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:
