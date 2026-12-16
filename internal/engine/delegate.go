@@ -198,7 +198,7 @@ func (e *Engine) runSubAgent(ctx context.Context, name string, agent config.Agen
 		fantasy.WithTools(subTools...),
 		fantasy.WithRepairToolCall(local.RepairToolCall),
 		fantasy.WithStopConditions(fantasy.StepCountIs(steps)),
-	}, e.stepOptions(providerID, nil)...)...)
+	}, e.stepOptions(providerID, nil, nil)...)...)
 	calls := 0
 	retries := delegateRetries
 	res, err := a.Stream(ctx, fantasy.AgentStreamCall{

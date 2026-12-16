@@ -113,12 +113,16 @@ func chainSteps(steps ...fantasy.PrepareStepFunction) fantasy.PrepareStepFunctio
 // stepOptions is the agent options for what happens at each step: delivering
 // steering messages (when there is a queue) and cache breakpoints (for
 // providers that need them).
-func (e *Engine) stepOptions(providerID string, st *steerer) []fantasy.AgentOption {
+func (e *Engine) stepOptions(providerID string, st *steerer, mid *midTurn) []fantasy.AgentOption {
 	var steer fantasy.PrepareStepFunction
 	if st != nil {
 		steer = st.prepare
 	}
-	if step := chainSteps(steer, cacheBreakpoints(e.Config.Provider[providerID].Type)); step != nil {
+	var fold fantasy.PrepareStepFunction
+	if mid != nil {
+		fold = mid.prepare
+	}
+	if step := chainSteps(steer, fold, cacheBreakpoints(e.Config.Provider[providerID].Type)); step != nil {
 		return []fantasy.AgentOption{fantasy.WithPrepareStep(step)}
 	}
 	return nil

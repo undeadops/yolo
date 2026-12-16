@@ -262,9 +262,13 @@ request stays the same from turn to turn and prefix caches keep hitting; the
 transcript keeps the full output. On Claude, if the session sat idle past the
 5-minute cache lifetime, the threshold halves, since the cache is gone and
 shrinking the prompt costs nothing extra.
-This needs a known window (see above), and it happens between turns: a single
-turn that grows past the window on its own, through very large tool results, is
-not compacted midway.
+
+Compaction and pruning need a known window (see above). Compaction also happens
+inside a turn: when tool results push a running request past the same
+threshold, everything older than the newest 25% of the window (earlier history
+and this turn's early steps, but not your prompt, which stays as you wrote it)
+is summarized for the next step. Only what is sent changes; the saved session
+keeps every message, and the next turn compacts it as usual. If the summary fails, the turn goes on without it.
 
 Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to
 `[Pasted text #1 +12 lines]`. The model still receives the full text; the
