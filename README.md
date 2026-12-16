@@ -205,8 +205,13 @@ call, `ctrl+c` quits.
 **Scrolling back:** `pgup`/`pgdn` (`fn+↑`/`fn+↓` on a Mac laptop), `shift+↑` and
 `shift+↓` for three lines, `ctrl+home` for the top and `ctrl+end` for the
 latest. The status line says `scrolled up` while you are above the newest
-output, and new output does not pull you down. yolo does not capture the mouse,
-so selecting and copying text works as usual.
+output, and new output does not pull you down. The mouse wheel scrolls too.
+
+**Mouse:** yolo captures the mouse. Drag over the transcript to select and copy
+it, double-click for a word, triple-click for a line; the text goes to the
+clipboard when you let go (through the terminal and the system clipboard tool).
+Click a link to open it in your browser. Hold shift (option in some terminals)
+for the terminal's own selection.
 
 **Slash commands:** type `/` and a list of commands (and your skills) opens
 just above the input box, filtering as you type, so the box keeps showing what
