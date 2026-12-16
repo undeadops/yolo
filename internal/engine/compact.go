@@ -43,6 +43,9 @@ type liveHistory struct {
 	summary    string
 	rows       []session.Row
 	lastTokens int // the provider's count at the session's last request; 0 if unknown
+
+	prunedThrough int64     // tool results in rows up to this id are stubbed
+	updatedAt     time.Time // when the session last changed, for telling whether a prompt cache has expired
 }
 
 // used estimates the size of the next request: the larger of our estimate of
@@ -59,7 +62,9 @@ func (e *Engine) loadLive(sessionID string) (liveHistory, error) {
 	}
 	if info, err := e.Store.Get(sessionID); err == nil {
 		h.lastTokens = info.ContextTokens
+		h.updatedAt = info.UpdatedAt
 	}
+	h.prunedThrough, _ = e.Store.PrunedThrough(sessionID)
 	rows, err := e.Store.Rows(sessionID)
 	if err != nil {
 		return h, err
@@ -69,15 +74,17 @@ func (e *Engine) loadLive(sessionID string) (liveHistory, error) {
 		return h, err
 	}
 	if !ok {
-		h.rows = rows
+		h.rows = pruneLive(rows, h.prunedThrough)
 		return h, nil
 	}
 	h.summary = sum.Body
+	var live []session.Row
 	for _, r := range rows {
 		if r.ID > sum.ThroughID {
-			h.rows = append(h.rows, r)
+			live = append(live, r)
 		}
 	}
+	h.rows = pruneLive(live, h.prunedThrough)
 	return h, nil
 }
 

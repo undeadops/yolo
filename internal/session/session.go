@@ -86,9 +86,14 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
-	if err := addColumn(db, "sessions", "context_tokens", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+	for column, definition := range map[string]string{
+		"context_tokens": "INTEGER NOT NULL DEFAULT 0",
+		"pruned_through": "INTEGER NOT NULL DEFAULT 0",
+	} {
+		if err := addColumn(db, "sessions", column, definition); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
 	return &Store{db: db, imagesDir: filepath.Join(filepath.Dir(path), "images")}, nil
 }
@@ -296,6 +301,21 @@ func (s *Store) LatestSummary(id string) (Summary, bool, error) {
 // SetContextTokens records how large the conversation was at its last request.
 func (s *Store) SetContextTokens(id string, tokens int) error {
 	_, err := s.db.Exec(`UPDATE sessions SET context_tokens = ? WHERE id = ?`, tokens, id)
+	return err
+}
+
+// PrunedThrough returns the id of the last message whose tool results are
+// replaced by stubs when the session is sent to a model; 0 if none are.
+func (s *Store) PrunedThrough(id string) (int64, error) {
+	var through int64
+	err := s.db.QueryRow(`SELECT pruned_through FROM sessions WHERE id = ?`, id).Scan(&through)
+	return through, err
+}
+
+// SetPrunedThrough records that tool results in messages up to throughID are
+// stubbed. The stored messages are kept, so the transcript stays complete.
+func (s *Store) SetPrunedThrough(id string, throughID int64) error {
+	_, err := s.db.Exec(`UPDATE sessions SET pruned_through = ? WHERE id = ?`, throughID, id)
 	return err
 }
 

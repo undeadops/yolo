@@ -254,6 +254,14 @@ the turn still runs and the oldest turns are left out of the request instead.
 The size used for the check is the provider's own count from the last request
 when it reports one. Tune it in the config:
 `"compaction": {"atPercent": 80, "keepPercent": 25, "disabled": false}`.
+
+Before summarizing, yolo prunes: past 60% of the window it replaces the output of
+all but the newest 5 tool results with a short stub (`pruneAtPercent`,
+`keepToolResults`, `noPrune`). The mark is stored with the session, so the
+request stays the same from turn to turn and prefix caches keep hitting; the
+transcript keeps the full output. On Claude, if the session sat idle past the
+5-minute cache lifetime, the threshold halves, since the cache is gone and
+shrinking the prompt costs nothing extra.
 This needs a known window (see above), and it happens between turns: a single
 turn that grows past the window on its own, through very large tool results, is
 not compacted midway.
