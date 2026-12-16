@@ -244,7 +244,7 @@ the server when it reports one (oMLX and vLLM `max_model_len`, LM Studio
 config overrides it, and is needed for providers that report nothing, such as
 Anthropic.
 
-When a conversation passes 80% of the model's window, yolo summarizes the
+When a conversation passes 90% of the model's window, yolo summarizes the
 older turns with the same model and keeps the newest ones (about a quarter of
 the window) verbatim, then tells you (`summarized N earlier messages`). The
 summary is stored next to the full transcript, which stays intact for display
@@ -253,9 +253,9 @@ does it on demand, keeping only the newest turn. If the summary cannot be made
 the turn still runs and the oldest turns are left out of the request instead.
 The size used for the check is the provider's own count from the last request
 when it reports one. Tune it in the config:
-`"compaction": {"atPercent": 80, "keepPercent": 25, "disabled": false}`.
+`"compaction": {"atPercent": 90, "keepPercent": 25, "disabled": false}`.
 
-Before summarizing, yolo prunes: past 60% of the window it replaces the output of
+Before summarizing, yolo prunes: past 75% of the window it replaces the output of
 all but the newest 5 tool results with a short stub (`pruneAtPercent`,
 `keepToolResults`, `noPrune`). The mark is stored with the session, so the
 request stays the same from turn to turn and prefix caches keep hitting; the

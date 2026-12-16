@@ -60,7 +60,7 @@ const (
 )
 
 // Compaction controls summarizing old turns when the context fills up. The
-// zero value means "on, at 80% full, keeping the newest 25% verbatim".
+// zero value means "on, at 90% full, keeping the newest 25% verbatim".
 type Compaction struct {
 	Disabled    bool `json:"disabled"`
 	AtPercent   int  `json:"atPercent"`   // summarize when the context passes this share of the window
@@ -75,9 +75,9 @@ type Compaction struct {
 }
 
 const (
-	DefaultCompactAt   = 80
+	DefaultCompactAt   = 90
 	DefaultCompactKeep = 25
-	DefaultPruneAt     = 60
+	DefaultPruneAt     = 75
 	DefaultKeepResults = 5
 )
 
