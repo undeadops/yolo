@@ -78,7 +78,7 @@ func TestCacheIsColdOnlyForAnthropic(t *testing.T) {
 
 func TestPruneSettingsDefaults(t *testing.T) {
 	at, keep := config.Compaction{}.PruneSettings()
-	if at != 60 || keep != 5 {
+	if at != 75 || keep != 5 {
 		t.Errorf("defaults = %d, %d", at, keep)
 	}
 	at, _ = config.Compaction{AtPercent: 50, PruneAtPercent: 70}.PruneSettings()

@@ -105,11 +105,11 @@ func TestCompactionThresholds(t *testing.T) {
 		in       Compaction
 		at, keep int
 	}{
-		{Compaction{}, 80, 25},
+		{Compaction{}, 90, 25},
 		{Compaction{AtPercent: 70, KeepPercent: 20}, 70, 20},
-		{Compaction{AtPercent: 5}, 80, 25},    // nonsense: use defaults
-		{Compaction{AtPercent: 99}, 80, 25},   // nonsense
-		{Compaction{KeepPercent: 90}, 80, 25}, // keeping more than the threshold makes no sense
+		{Compaction{AtPercent: 5}, 90, 25},    // nonsense: use defaults
+		{Compaction{AtPercent: 99}, 90, 25},   // nonsense
+		{Compaction{KeepPercent: 90}, 90, 25}, // keeping more than the threshold makes no sense
 		{Compaction{AtPercent: 20}, 20, 15},   // low threshold: keep stays below it
 	} {
 		if at, keep := c.in.Thresholds(); at != c.at || keep != c.keep {
