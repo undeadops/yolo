@@ -55,8 +55,10 @@ func stubToolResults(m fantasy.Message) fantasy.Message {
 	return m
 }
 
+const prunedStubPrefix = "[tool result pruned to save context"
+
 func prunedStub(p fantasy.ToolResultPart) string {
-	return fmt.Sprintf("[tool result pruned to save context: %d bytes]", len(toolOutputText(p)))
+	return fmt.Sprintf("%s: %d bytes]", prunedStubPrefix, len(toolOutputText(p)))
 }
 
 // pruneWatermark returns the id of the newest row that may be stubbed while the

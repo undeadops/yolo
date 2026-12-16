@@ -1122,3 +1122,15 @@ func TestStatusLineShowsTheServersExplanationForASlowWait(t *testing.T) {
 		t.Fatalf("an empty hint keeps the guess: %q", got)
 	}
 }
+
+func TestFormatContextReport(t *testing.T) {
+	out := formatContextReport(engine.ContextReport{
+		Window: 100000, Overhead: 3000, Messages: 47000, MessageCount: 20, ToolResults: 30000, PrunedResults: 4,
+		PruneAtPercent: 60, CompactAtPct: 80, HasUsage: true, CacheRead: 40000, CacheCold: true, SinceLastTurn: 2 * time.Hour,
+	})
+	for _, want := range []string{"50.0K of 100.0K (50%)", "4 pruned", "40.0K cache read", "likely expired (idle 2h0m0s)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

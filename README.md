@@ -279,7 +279,7 @@ in the config turns it off.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/context`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 

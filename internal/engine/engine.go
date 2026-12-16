@@ -423,6 +423,7 @@ func (e *Engine) save(t Turn, result *fantasy.AgentResult, injected []injection)
 	if err := e.Store.Append(id, t.ModelRef, msgs); err != nil {
 		return Result{SessionID: id}, err
 	}
+	recordUsage(id, result)
 	tokens := e.contextTokens(id, result)
 	_ = e.Store.SetContextTokens(id, tokens)
 	return Result{SessionID: id, ContextTokens: tokens}, nil

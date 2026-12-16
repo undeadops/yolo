@@ -29,6 +29,7 @@ var slashCommands = []command{
 	{"resume", "<id>", "resume a session (lists recent ones with no id)", false, "Sessions"},
 	{"new", "", "start a fresh session", false, "Sessions"},
 	{"compact", "", "summarize older turns to free context", false, "Sessions"},
+	{"context", "", "show what fills the context window and how the cache is doing", false, "Sessions"},
 	{"undo", "[force]", "revert the last turn's file changes", false, "Files"},
 	{"redo", "[force]", "re-apply the turn you undid", false, "Files"},
 	{"image", "PATH", "attach an image file to your next message", true, "Files"},
