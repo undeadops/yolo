@@ -269,7 +269,8 @@ threshold, yolo first stubs old tool results as above (past the prune
 threshold, keeping the newest 5 whole), and only if that is not enough
 summarizes everything older than the newest 25% of the window (earlier history
 and this turn's early steps, but not your prompt, which stays as you wrote it). Only what is sent changes; the saved session
-keeps every message, and the next turn compacts it as usual. If the summary fails, the turn goes on without it.
+keeps every message, and the next turn compacts it as usual. If the summary
+fails, the turn goes on without it.
 
 Large pastes (4+ lines, or 400+ characters) collapse in the prompt box to
 `[Pasted text #1 +12 lines]`. The model still receives the full text; the
