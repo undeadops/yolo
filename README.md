@@ -322,6 +322,15 @@ current model is marked; `/model omlx` limits it to one provider;
   running`). Change it per provider, or use `-1` for no limit; hosted providers
   are unlimited unless you set it:
   `"provider": {"omlx": {"options": {"maxConcurrent": 1}}}`.
+- **Loaded-model preference:** several apps can share one oMLX server, and a
+  model switch is slow (a cold load is tens of seconds). With `preferLoaded`, yolo
+  asks the server (`GET {baseURL}/models/status`, no admin key needed) which model
+  it already has in memory and uses that instead of the session's or config's
+  default, when you have not given `-model`; the most recently used loaded model
+  wins. A server without that endpoint, or a cold one, simply falls back to the
+  usual chain. `-models` marks loaded models with `(loaded)`:
+
+  `"provider": {"omlx": {"options": {"preferLoaded": true}}}`.
 - **Step limit:** a turn stops after 50 tool rounds (a model stuck in a loop)
   and says so.
 - **Per-model hints** in `provider.<id>.models.<model id>`:

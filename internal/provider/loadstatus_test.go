@@ -12,8 +12,9 @@ import (
 
 const omlxStatus = `{"final_ceiling":42425419556,"load_seconds_per_gb_estimate":0.3376557342883387,"models":[
  {"id":"big","loaded":false,"is_loading":false,"estimated_size":21586684521},
- {"id":"warm","loaded":true,"is_loading":false,"estimated_size":10000000000},
- {"id":"busy","loaded":false,"is_loading":true,"estimated_size":4000000000}]}`
+ {"id":"warm","loaded":true,"is_loading":false,"estimated_size":10000000000,"last_access":1797703271.2},
+ {"id":"busy","loaded":false,"is_loading":true,"estimated_size":4000000000},
+ {"id":"hot","loaded":true,"is_loading":false,"estimated_size":9000000000,"last_access":1797755271.9}]}`
 
 func statusServer(t *testing.T, key string) config.Provider {
 	t.Helper()
@@ -55,6 +56,43 @@ func TestLoadStatusEstimatesFromSizeAndMeasuredLoadSpeed(t *testing.T) {
 	busy, _ := LoadStatus(context.Background(), p, "busy")
 	if !busy.Loading || busy.Hint("busy") != "the server is loading busy (4.0 GB, load takes about 1s, then it reads the prompt)" {
 		t.Fatalf("a model mid-load: %+v / %q", busy, busy.Hint("busy"))
+	}
+}
+
+func TestLoadedModelsPicksTheOnesInMemoryMostRecentlyUsedFirst(t *testing.T) {
+	p := statusServer(t, "")
+	ids, err := LoadedModels(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "hot" // most recently used; the server's list order differs
+	if len(ids) != 2 || ids[0] != want || ids[1] != "warm" {
+		t.Fatalf("loaded = %v, want [%s warm]", ids, want)
+	}
+	id, ok := LoadedModel(context.Background(), p)
+	if !ok || id != want {
+		t.Fatalf("LoadedModel() = %q, ok %v", id, ok)
+	}
+
+	p2 := statusServer(t, "") // a server without the endpoint answers with no hint either way
+	p2.Options.BaseURL += "/nope"
+	if _, err := LoadedModels(context.Background(), p2); err == nil {
+		t.Fatal("want an error for a server without /models/status")
+	}
+	id, ok = LoadedModel(context.Background(), p2)
+	if ok || id != "" {
+		t.Fatalf("LoadedModel() = %q, ok %v; want no model", id, ok)
+	}
+}
+
+func TestLoadedModelReportsNothingWhenEveryModelIsCold(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"load_seconds_per_gb_estimate":1,"models":[{"id":"cold","loaded":false}]}`))
+	}))
+	defer srv.Close()
+	p := config.Provider{Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: srv.URL + "/v1"}}
+	if id, ok := LoadedModel(context.Background(), p); ok || id != "" {
+		t.Fatalf("LoadedModel() = %q, ok %v; want nothing loaded", id, ok)
 	}
 }
 
