@@ -185,6 +185,59 @@ func TestImageFlagNeedsAPrompt(t *testing.T) {
 	}
 }
 
+func TestResolveModelPrefersWhatTheServerAlreadyLoaded(t *testing.T) {
+	statusSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models/status" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"models":[{"id":"cold","loaded":false},` +
+			`{"id":"warm","loaded":true,"last_access":10},` +
+			`{"id":"hot","loaded":true,"last_access":20}]}`))
+	}))
+	defer statusSrv.Close()
+
+	cfg := &config.Config{Provider: map[string]config.Provider{
+		"fake": {Type: config.TypeOpenAICompat, Options: config.Options{BaseURL: statusSrv.URL + "/v1"}},
+	}}
+	cfg.Model = "fake/default"
+
+	// -model is intent: it wins even when the server already has another model.
+	if got := resolveModel(cfg, "fake/asked", ""); got != "fake/asked" {
+		t.Fatalf("flag model = %q", got)
+	}
+
+	p := cfg.Provider["fake"]
+	p.Options.PreferLoaded = true
+	cfg.Provider["fake"] = p
+	if got := resolveModel(cfg, "", ""); got != "fake/hot" { // most recently used wins over the default
+		t.Fatalf("prefer-loaded = %q, want fake/hot", got)
+	}
+	if got := resolveModel(cfg, "", "fake/session"); got != "fake/hot" { // and the session's
+		t.Fatalf("prefer-loaded vs session = %q", got)
+	}
+
+	// A server that does not answer falls back quietly.
+	p.Options.BaseURL += "/nope"
+	cfg.Provider["fake"] = p
+	if got := resolveModel(cfg, "", ""); got != "fake/default" {
+		t.Fatalf("quiet server = %q", got)
+	}
+	p.Options.BaseURL = statusSrv.URL + "/v1"
+	cfg.Provider["fake"] = p
+
+	p.Options.PreferLoaded = false
+	cfg.Provider["fake"] = p
+	if got := resolveModel(cfg, "", ""); got != "fake/default" {
+		t.Fatalf("without prefer-loaded = %q", got)
+	}
+
+	// Nothing at all stays empty.
+	if got := resolveModel(&config.Config{}, "", ""); got != "" {
+		t.Fatalf("no config, no session: %q", got)
+	}
+}
+
 func TestResumeFlagsCarryOptionsThatShapeTheSession(t *testing.T) {
 	for _, c := range []struct {
 		config string

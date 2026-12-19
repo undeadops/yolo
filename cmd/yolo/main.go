@@ -234,7 +234,7 @@ func runTUI(cfg *config.Config, ws *tools.Workspace, store *session.Store, mgr *
 	if err != nil {
 		return err
 	}
-	modelRef := firstNonEmpty(o.modelRef, prev.Model, cfg.Model)
+	modelRef := resolveModel(cfg, o.modelRef, prev.Model)
 	eng := &engine.Engine{Config: cfg, Workspace: ws, Store: store, MCP: mgr, Activity: act}
 	if act != nil && prev.ID != "" {
 		act.Session(prev.ID, modelRef) // a resumed session is the one to reopen
@@ -279,6 +279,36 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// resolveModel picks the model for a new turn. An explicit -model wins, since
+// that is intent rather than a guess. Otherwise the session's and config's
+// models form the fallback chain; when that provider prefers loaded models, a
+// model already in memory wins over both, so yolo joins the server's hot
+// model instead of forcing a slow unload/reload. Any failure falls back to the
+// chain quietly, and a dead server costs at most a few seconds.
+func resolveModel(cfg *config.Config, flagModel, sessModel string) string {
+	if flagModel != "" {
+		return flagModel
+	}
+	fallback := firstNonEmpty(sessModel, cfg.Model)
+	if fallback == "" {
+		return ""
+	}
+	providerID, _, err := config.ParseModelRef(fallback)
+	if err != nil { // validate leaves well-formed refs alone; be quiet either way
+		return fallback
+	}
+	p, ok := cfg.Provider[providerID]
+	if !ok || p.Type != config.TypeOpenAICompat || !p.Options.PreferLoaded {
+		return fallback
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if id, ok := provider.LoadedModel(ctx, p); ok {
+		return providerID + "/" + id
+	}
+	return fallback
+}
+
 func printModels(w io.Writer, cfg *config.Config, modelRef string) error {
 	providerID, _, _ := config.ParseModelRef(modelRef + "/x")
 	p, ok := cfg.Provider[providerID]
@@ -292,8 +322,19 @@ func printModels(w io.Writer, cfg *config.Config, modelRef string) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	loaded, _ := provider.LoadedModels(ctx, p) // no marker when the server does not say
+	loadedSet := make(map[string]bool, len(loaded))
+	for _, id := range loaded {
+		loadedSet[id] = true
+	}
 	for _, id := range ids {
-		fmt.Fprintf(w, "%s/%s\n", providerID, id)
+		marker := ""
+		if loadedSet[id] {
+			marker = "  (loaded)"
+		}
+		fmt.Fprintf(w, "%s/%s%s\n", providerID, id, marker)
 	}
 	return nil
 }
@@ -344,7 +385,7 @@ func run(out, status io.Writer, cfg *config.Config, ws *tools.Workspace, store *
 	}
 	turn := engine.Turn{
 		SessionID: prev.ID,
-		ModelRef:  firstNonEmpty(o.modelRef, prev.Model, cfg.Model),
+		ModelRef:  resolveModel(cfg, o.modelRef, prev.Model),
 		Prompt:    o.prompt,
 		Images:    images,
 	}

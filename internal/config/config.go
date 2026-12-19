@@ -128,6 +128,11 @@ type Options struct {
 	// rest wait. Zero means the default: 2 for OpenAI-compatible (local)
 	// servers, unlimited for the rest. A negative number means unlimited.
 	MaxConcurrent int `json:"maxConcurrent"`
+	// PreferLoaded makes yolo pick the model a server already has in memory
+	// (oMLX reports this) over the session's or config's default, when no
+	// model was given with -model. It avoids forcing a slow unload/reload
+	// when several apps share one server. The default is false.
+	PreferLoaded bool `json:"preferLoaded"`
 }
 
 // Model holds optional per-model hints. Zero values mean "use the default".
