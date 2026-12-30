@@ -43,3 +43,13 @@ func (e *Engine) Redo(sessionID string, force bool) (snapshot.Report, error) {
 	}
 	return s.Redo(sessionID, force)
 }
+
+// SessionChanges is the net change to each file the tools have made in a
+// session: the turns still applied, plus the turn in progress.
+func (e *Engine) SessionChanges(sessionID string) []snapshot.Change {
+	var stored []snapshot.Change
+	if s := e.snapshots(); s != nil && sessionID != "" {
+		stored, _ = s.Changes(sessionID)
+	}
+	return snapshot.Net(stored, e.changes.Peek())
+}

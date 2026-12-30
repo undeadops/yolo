@@ -18,6 +18,7 @@ const (
 	blockError
 	blockQuestion // a question the model asked and the user's answer
 	blockConsult  // another model's answer: model, question, then answer
+	blockDiff     // a unified diff of files the tools changed
 )
 
 type block struct {
@@ -61,6 +62,8 @@ func render(blocks []block, o renderOpts) string {
 			parts = append(parts, bar(b.text, o.width, colWarn))
 		case blockConsult:
 			parts = append(parts, consultView(b.text, o))
+		case blockDiff:
+			parts = append(parts, diffView(b.text, o.width))
 		}
 	}
 	return strings.Join(parts, "\n\n")

@@ -83,12 +83,16 @@ type Model struct {
 	paneOn     bool // the side pane is switched on; it also needs a wide terminal
 	paneCached paneKey
 	paneRep    engine.ContextReport
-	dirty      bool      // streamed text is waiting to be drawn on the next tick
-	frame      int       // spinner position
-	waitingAt  time.Time // when the model was last asked something and has not yet answered; zero otherwise
-	waitHint   string    // the server's explanation for a slow wait, if it gave one
-	now        func() time.Time
-	ctxTokens  int
+
+	changes       []fileDiff
+	changesCached changesKey
+	changesKnown  bool
+	dirty         bool      // streamed text is waiting to be drawn on the next tick
+	frame         int       // spinner position
+	waitingAt     time.Time // when the model was last asked something and has not yet answered; zero otherwise
+	waitHint      string    // the server's explanation for a slow wait, if it gave one
+	now           func() time.Time
+	ctxTokens     int
 
 	// The slash popup is derived from the input text; these hold its cursor,
 	// its matches for the text it last saw, and the text esc closed it on.
@@ -862,6 +866,8 @@ func (m *Model) command(line string) tea.Cmd {
 		m.toggleTools()
 	case "/pane":
 		m.togglePane()
+	case "/diff":
+		m.diffCommand(arg)
 	case "/mcp":
 		return m.mcpCommand(arg)
 	case "/compact":

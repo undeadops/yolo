@@ -56,15 +56,7 @@ func (m *Model) paneReport() engine.ContextReport {
 // paneView draws the pane as height rows, each paneWidth columns wide.
 func (m *Model) paneView(height int) string {
 	inner := paneWidth - 2
-	var lines []string
-	lines = append(lines, m.contextSection(inner)...)
-	for _, section := range [][]string{m.lspSection(inner), m.mcpSection(inner)} {
-		if len(section) > 0 {
-			lines = append(lines, "")
-			lines = append(lines, section...)
-		}
-	}
-
+	lines, _, _ := m.paneContent(inner)
 	border := dimStyle.Render("│ ")
 	rows := make([]string, height)
 	for i := range rows {
@@ -76,6 +68,63 @@ func (m *Model) paneView(height int) string {
 		rows[i] = border + line + strings.Repeat(" ", pad)
 	}
 	return strings.Join(rows, "\n")
+}
+
+// paneContent returns the pane's lines, and where the clickable changed-file
+// rows start and how many there are, so a click can be matched to a file.
+func (m *Model) paneContent(inner int) (lines []string, changesStart, changesShown int) {
+	lines = append(lines, m.contextSection(inner)...)
+	add := func(section []string) {
+		if len(section) > 0 {
+			lines = append(lines, "")
+			lines = append(lines, section...)
+		}
+	}
+	add(m.lspSection(inner))
+	add(m.mcpSection(inner))
+	section, shown := m.changesSection(inner)
+	if shown > 0 {
+		changesStart = len(lines) + 2 // after the blank line and the heading
+	}
+	add(section)
+	return lines, changesStart, shown
+}
+
+// paneClick opens the diff of the changed file under a click in the pane.
+func (m *Model) paneClick(y int) {
+	_, start, shown := m.paneContent(paneWidth - 2)
+	if i := y - start; shown > 0 && i >= 0 && i < shown {
+		m.showDiffs(m.changedFiles()[i : i+1])
+	}
+}
+
+// maxPaneChanges caps the changed files listed in the pane.
+const maxPaneChanges = 8
+
+// changesSection lists changed files, each a click target, and how many of
+// them it shows.
+func (m *Model) changesSection(width int) ([]string, int) {
+	files := m.changedFiles()
+	if len(files) == 0 {
+		return nil, 0
+	}
+	out := []string{boldStyle.Render("Changes") + dimStyle.Render(" · click or /diff")}
+	shown := min(len(files), maxPaneChanges)
+	for i, f := range files[:shown] {
+		kind := "M"
+		if f.added {
+			kind = "A"
+		}
+		stats := fmt.Sprintf(" +%d -%d", f.plus, f.minus)
+		name := truncateLeft(f.path, width-len(stats)-5)
+		out = append(out, dimStyle.Render(fmt.Sprintf("%d %s ", i+1, kind))+name+
+			lipgloss.NewStyle().Foreground(colGood).Render(fmt.Sprintf(" +%d", f.plus))+
+			lipgloss.NewStyle().Foreground(colError).Render(fmt.Sprintf(" -%d", f.minus)))
+	}
+	if len(files) > shown {
+		out = append(out, dimStyle.Render(fmt.Sprintf("  … %d more (/diff)", len(files)-shown)))
+	}
+	return out, shown
 }
 
 func (m *Model) contextSection(width int) []string {
