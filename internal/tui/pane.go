@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/undeadops/yolo/internal/engine"
+	"github.com/undeadops/yolo/internal/lsp"
 	"github.com/undeadops/yolo/internal/mcp"
 )
 
@@ -57,8 +58,12 @@ func (m *Model) paneView(height int) string {
 	inner := paneWidth - 2
 	var lines []string
 	lines = append(lines, m.contextSection(inner)...)
-	lines = append(lines, "")
-	lines = append(lines, m.mcpSection(inner)...)
+	for _, section := range [][]string{m.lspSection(inner), m.mcpSection(inner)} {
+		if len(section) > 0 {
+			lines = append(lines, "")
+			lines = append(lines, section...)
+		}
+	}
 
 	border := dimStyle.Render("│ ")
 	rows := make([]string, height)
@@ -136,4 +141,58 @@ func (m *Model) mcpSection(width int) []string {
 		out = append(out, dot+" "+name+" "+detail)
 	}
 	return out
+}
+
+// maxPaneFiles caps the files listed under a server with errors.
+const maxPaneFiles = 3
+
+type lspStatuser interface{ Status() []lsp.Status }
+
+func (m *Model) lspSection(width int) []string {
+	src, ok := m.eng.Workspace.Diagnostics.(lspStatuser)
+	if !ok {
+		return nil
+	}
+	servers := src.Status()
+	if len(servers) == 0 {
+		return nil
+	}
+	out := []string{boldStyle.Render("LSP")}
+	for _, s := range servers {
+		dot, detail := dimStyle.Render("○"), dimStyle.Render("idle")
+		switch s.State {
+		case "ready":
+			dot = lipgloss.NewStyle().Foreground(colAccent).Render("●")
+			detail = dimStyle.Render("no errors")
+			if s.Errors > 0 {
+				detail = lipgloss.NewStyle().Foreground(colError).Render(fmt.Sprintf("%d %s", s.Errors, plural(s.Errors, "error", "errors")))
+			}
+		case "starting":
+			dot, detail = dimStyle.Render("●"), dimStyle.Render("starting")
+		case "failed":
+			dot, detail = warnStyle.Render("●"), warnStyle.Render("failed")
+		}
+		out = append(out, dot+" "+s.Name+" "+detail)
+		for i, f := range s.Files {
+			if i == maxPaneFiles {
+				out = append(out, dimStyle.Render(fmt.Sprintf("  … %d more", len(s.Files)-maxPaneFiles)))
+				break
+			}
+			out = append(out, dimStyle.Render("  "+truncateLeft(f.Path, width-6)+fmt.Sprintf(" %d", f.Errors)))
+		}
+	}
+	return out
+}
+
+// truncateLeft shortens s to at most width columns, keeping the end, which is
+// the part of a path that tells files apart.
+func truncateLeft(s string, width int) string {
+	if width <= 1 || lipgloss.Width(s) <= width {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && lipgloss.Width(string(r))+1 > width {
+		r = r[1:]
+	}
+	return "…" + string(r)
 }
