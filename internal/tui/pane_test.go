@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/undeadops/yolo/internal/lsp"
 )
 
 func sized(t *testing.T, w, h int) *Model {
@@ -55,5 +58,32 @@ func TestClickInPaneDoesNotSelect(t *testing.T) {
 	click(m, m.mainWidth()+3, 1)
 	if m.sel.dragging || m.sel.active {
 		t.Error("a click in the pane started a selection")
+	}
+}
+
+type fakeLSP struct{ servers []lsp.Status }
+
+func (fakeLSP) Diagnose(context.Context, string) string { return "" }
+func (f fakeLSP) Status() []lsp.Status                  { return f.servers }
+
+func TestPaneListsLanguageServersAndTheirErrors(t *testing.T) {
+	m := sized(t, 140, 30)
+	m.eng.Workspace.Diagnostics = fakeLSP{[]lsp.Status{
+		{Name: "gopls", State: "ready", Errors: 2, Files: []lsp.FileProblems{{Path: "internal/tui/pane.go", Errors: 2}}},
+		{Name: "pyright", State: "idle"},
+	}}
+	view := plain(m.View().Content)
+	for _, want := range []string{"LSP", "gopls", "2 errors", "pane.go 2", "pyright", "idle"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("pane is missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestPaneOmitsLSPWhenThereIsNone(t *testing.T) {
+	m := sized(t, 140, 30)
+	m.eng.Workspace.Diagnostics = nil
+	if strings.Contains(plain(m.View().Content), "LSP") {
+		t.Error("no language server support should leave the section out")
 	}
 }

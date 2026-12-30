@@ -274,7 +274,8 @@ Anthropic.
 
 **Side pane:** on terminals at least 110 columns wide, a pane on the right shows
 the context bar and where the tokens went (system prompt and tool schemas,
-messages, tool output, pruned results), plus the state of each MCP server.
+messages, tool output, pruned results), the language servers with their error
+counts and the files they are unhappy about, and the state of each MCP server.
 `ctrl+o` or `/pane` toggles it; `"hidePane": true` in the config starts with it
 off. The system + tools figure is measured from the provider's own count once
 a request has been made, and marked `est.` until then.

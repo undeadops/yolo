@@ -68,9 +68,11 @@ type Manager struct {
 // instance is one server for one project root. ready closes when it has
 // started, successfully or not.
 type instance struct {
-	c     *client
-	err   error
-	ready chan struct{}
+	name, root string
+	c          *client
+	err        error
+	ready      chan struct{}
+	files      map[string]counts // latest problems per file; guarded by Manager.mu
 }
 
 // New builds a Manager from the config, for files under root. It returns nil
@@ -143,6 +145,7 @@ func (m *Manager) Diagnose(ctx context.Context, path string) string {
 	}
 	ext := filepath.Ext(path)
 	diags := inst.c.check(ctx, fileURI(path), languageIDs[ext], string(text), checkTimeout)
+	m.record(inst, path, diags)
 	return m.format(srv.name, path, diags)
 }
 
@@ -196,7 +199,7 @@ func (m *Manager) instanceFor(s server, root string) *instance {
 	if inst, ok := m.running[key]; ok {
 		return inst
 	}
-	inst := &instance{ready: make(chan struct{})}
+	inst := &instance{name: s.name, root: root, ready: make(chan struct{})}
 	m.running[key] = inst
 	if m.closed {
 		inst.err = fmt.Errorf("closed")
