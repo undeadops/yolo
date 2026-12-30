@@ -46,6 +46,10 @@ func (m *Model) inTranscript(x, y int) bool {
 }
 
 func (m *Model) mouseClick(msg tea.MouseClickMsg) tea.Cmd {
+	if msg.Button == tea.MouseLeft && m.paneVisible() && msg.X >= m.mainWidth() {
+		m.paneClick(msg.Y)
+		return nil
+	}
 	if msg.Button != tea.MouseLeft || !m.inTranscript(msg.X, msg.Y) {
 		return nil
 	}

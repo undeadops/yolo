@@ -275,7 +275,9 @@ Anthropic.
 **Side pane:** on terminals at least 110 columns wide, a pane on the right shows
 the context bar and where the tokens went (system prompt and tool schemas,
 messages, tool output, pruned results), the language servers with their error
-counts and the files they are unhappy about, and the state of each MCP server.
+counts and the files they are unhappy about, the state of each MCP server, and
+the files the tools have changed this session with their `+`/`-` counts. Click
+a changed file, or run `/diff [N|path]`, to put its diff in the transcript.
 `ctrl+o` or `/pane` toggles it; `"hidePane": true` in the config starts with it
 off. The system + tools figure is measured from the provider's own count once
 a request has been made, and marked `est.` until then.
@@ -321,7 +323,7 @@ in the config turns it off.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/context`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/context`, `/pane`, `/diff [N|path]`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
 
 ## Small local models
 

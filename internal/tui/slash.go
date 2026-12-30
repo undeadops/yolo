@@ -35,6 +35,7 @@ var slashCommands = []command{
 	{"image", "PATH", "attach an image file to your next message", true, "Files"},
 	{"tools", "", "show or hide tool details (ctrl+t)", false, "Interface"},
 	{"pane", "", "show or hide the side pane (ctrl+o)", false, "Interface"},
+	{"diff", "[N|path]", "show what the tools changed (click a file in the pane too)", false, "Files"},
 	{"agents", "", "list the consultant and sub-agents", false, "Interface"},
 	{"skills", "", "list available skills", false, "Interface"},
 	{"trust", "[SERVER|clear]", "choose which MCP servers run without asking", false, "Interface"},
