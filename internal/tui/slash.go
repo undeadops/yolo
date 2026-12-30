@@ -34,6 +34,7 @@ var slashCommands = []command{
 	{"redo", "[force]", "re-apply the turn you undid", false, "Files"},
 	{"image", "PATH", "attach an image file to your next message", true, "Files"},
 	{"tools", "", "show or hide tool details (ctrl+t)", false, "Interface"},
+	{"pane", "", "show or hide the side pane (ctrl+o)", false, "Interface"},
 	{"agents", "", "list the consultant and sub-agents", false, "Interface"},
 	{"skills", "", "list available skills", false, "Interface"},
 	{"trust", "[SERVER|clear]", "choose which MCP servers run without asking", false, "Interface"},
@@ -229,6 +230,6 @@ func (m *Model) helpText() string {
 			b.WriteString("\n  /" + s.Name)
 		}
 	}
-	b.WriteString("\n\nenter sends, alt+enter adds a line, esc cancels a running turn, shift+up/down scroll, ctrl+t shows tool details, ctrl+v pastes an image")
+	b.WriteString("\n\nenter sends, alt+enter adds a line, esc cancels a running turn, shift+up/down scroll, ctrl+t shows tool details, ctrl+o the side pane, ctrl+v pastes an image")
 	return "commands:" + b.String()
 }

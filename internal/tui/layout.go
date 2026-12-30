@@ -41,9 +41,8 @@ func tick() tea.Cmd {
 
 func (m *Model) resize(w, h int) {
 	m.width, m.height, m.ready = w, h, true
-	mw := m.width
-	m.input.SetWidth(max(mw-4, 10))
-	m.vp.SetWidth(mw)
+	m.input.SetWidth(max(m.width-4, 10))
+	m.vp.SetWidth(m.mainWidth())
 	m.relayout()
 	m.refresh()
 }
@@ -65,7 +64,7 @@ func (m *Model) refresh() {
 	m.dirty = false
 	atBottom := m.vp.AtBottom()
 	content := render(m.blocks, renderOpts{
-		width: m.width, showTools: m.showTools, busy: m.busy(), md: &m.md,
+		width: m.mainWidth(), showTools: m.showTools, busy: m.busy(), md: &m.md,
 	})
 	m.vp.SetContent(content)
 	m.plain = strings.Split(ansi.Strip(content), "\n")
@@ -81,15 +80,18 @@ func (m *Model) View() tea.View {
 	body := m.highlight(m.vp.View())
 	switch {
 	case m.picker != nil:
-		body = m.picker.view(m.width, m.vp.Height())
+		body = m.picker.view(m.mainWidth(), m.vp.Height())
 	case m.question != nil:
-		body = m.question.view(m.width, m.vp.Height())
+		body = m.question.view(m.mainWidth(), m.vp.Height())
 	}
 	if m.pending != nil { // the prompt sits just above the input, where it is noticed
-		body = withPanel(body, m.approvalPanel(m.width, m.vp.Height()))
+		body = withPanel(body, m.approvalPanel(m.mainWidth(), m.vp.Height()))
 	}
-	if panel := m.slashPanel(m.width); panel != "" { // just above the input, over the transcript
+	if panel := m.slashPanel(m.mainWidth()); panel != "" { // just above the input, over the transcript
 		body = withPanel(body, panel)
+	}
+	if m.paneVisible() {
+		body = lipgloss.JoinHorizontal(lipgloss.Top, body, m.paneView(m.vp.Height()))
 	}
 	var v tea.View
 	v.AltScreen = true

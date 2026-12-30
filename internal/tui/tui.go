@@ -74,18 +74,21 @@ type Model struct {
 	picker   *picker
 	question *questionState
 
-	pastes    pastes
-	images    attachments
-	vision    visionState // what the selected model can do, resolved when it was selected
-	appr      *Approver   // set by Run; /trust changes what it allows
-	md        mdCache
-	showTools bool
-	dirty     bool      // streamed text is waiting to be drawn on the next tick
-	frame     int       // spinner position
-	waitingAt time.Time // when the model was last asked something and has not yet answered; zero otherwise
-	waitHint  string    // the server's explanation for a slow wait, if it gave one
-	now       func() time.Time
-	ctxTokens int
+	pastes     pastes
+	images     attachments
+	vision     visionState // what the selected model can do, resolved when it was selected
+	appr       *Approver   // set by Run; /trust changes what it allows
+	md         mdCache
+	showTools  bool
+	paneOn     bool // the side pane is switched on; it also needs a wide terminal
+	paneCached paneKey
+	paneRep    engine.ContextReport
+	dirty      bool      // streamed text is waiting to be drawn on the next tick
+	frame      int       // spinner position
+	waitingAt  time.Time // when the model was last asked something and has not yet answered; zero otherwise
+	waitHint   string    // the server's explanation for a slow wait, if it gave one
+	now        func() time.Time
+	ctxTokens  int
 
 	// The slash popup is derived from the input text; these hold its cursor,
 	// its matches for the text it last saw, and the text esc closed it on.
@@ -144,6 +147,7 @@ func New(eng *engine.Engine, sessionID, modelRef string) *Model {
 		}
 		m.ctxTokens = eng.EstimateSessionTokens(sessionID)
 	}
+	m.paneOn = !eng.Config.HidePane
 	m.resolveVision()
 	return m
 }
@@ -365,6 +369,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, pasteClipboardImage()
 	case "ctrl+t":
 		m.toggleTools()
+		return m, nil
+	case "ctrl+o":
+		m.togglePane()
 		return m, nil
 	case "up":
 		if m.recallBack() {
@@ -853,6 +860,8 @@ func (m *Model) command(line string) tea.Cmd {
 		return m.modelCommand(arg)
 	case "/tools":
 		m.toggleTools()
+	case "/pane":
+		m.togglePane()
 	case "/mcp":
 		return m.mcpCommand(arg)
 	case "/compact":

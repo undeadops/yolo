@@ -41,12 +41,12 @@ func (s *selection) bounds() (from, to point) {
 
 // inTranscript says whether a screen row is one of the transcript's rows, as
 // opposed to the prompt, the status line or something drawn over it.
-func (m *Model) inTranscript(y int) bool {
-	return m.picker == nil && m.question == nil && m.pending == nil && y >= 0 && y < m.vp.Height()
+func (m *Model) inTranscript(x, y int) bool {
+	return m.picker == nil && m.question == nil && m.pending == nil && x < m.mainWidth() && y >= 0 && y < m.vp.Height()
 }
 
 func (m *Model) mouseClick(msg tea.MouseClickMsg) tea.Cmd {
-	if msg.Button != tea.MouseLeft || !m.inTranscript(msg.Y) {
+	if msg.Button != tea.MouseLeft || !m.inTranscript(msg.X, msg.Y) {
 		return nil
 	}
 	p := point{m.vp.YOffset() + msg.Y, msg.X}
