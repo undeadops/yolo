@@ -393,6 +393,10 @@ func (c Change) String() string {
 	switch {
 	case c.Action == "removed":
 		return c.Name + ": removed"
+	case c.State == StateDisabled && c.Action == "turned off":
+		return fmt.Sprintf("%s: turned off, %d tools no longer sent", c.Name, c.Before)
+	case c.Action == "unchanged":
+		return fmt.Sprintf("%s: already %s", c.Name, map[bool]string{true: "off", false: "on"}[c.State == StateDisabled])
 	case c.State == StateConnected && c.Action != "added" && c.Before != c.After:
 		return fmt.Sprintf("%s: %s, tools %d → %d", c.Name, c.Action, c.Before, c.After)
 	case c.State == StateConnected:
@@ -519,6 +523,42 @@ func (m *Manager) Restart(ctx context.Context, name string) (Change, error) {
 		m.connect(ctx, s)
 	}
 	changes := []Change{{Name: name, Action: "restarted", Before: before}}
+	m.fillChanges(changes)
+	return changes[0], nil
+}
+
+// SetEnabled turns one server on or off for this session. Off closes its
+// connection, so its tools leave the next request and stop costing context;
+// on connects it again. Nothing is written to the config, and /mcp reload
+// brings the servers back in line with it.
+func (m *Manager) SetEnabled(ctx context.Context, name string, on bool) (Change, error) {
+	m.mu.Lock()
+	old, ok := m.servers[name]
+	if !ok {
+		m.mu.Unlock()
+		return Change{}, fmt.Errorf("no MCP server named %q", name)
+	}
+	if old.cfg.IsEnabled() == on {
+		change := Change{Name: name, Action: "unchanged", Before: len(old.tools), After: len(old.tools), State: old.state}
+		m.mu.Unlock()
+		return change, nil
+	}
+	before := len(old.tools)
+	closeServer(old)
+	cfg := old.cfg
+	cfg.Enabled = &on
+	s := newServer(name, cfg)
+	m.servers[name] = s
+	m.mu.Unlock()
+
+	if s.state == StateConnecting {
+		m.connect(ctx, s)
+	}
+	action := "turned off"
+	if on {
+		action = "turned on"
+	}
+	changes := []Change{{Name: name, Action: action, Before: before}}
 	m.fillChanges(changes)
 	return changes[0], nil
 }

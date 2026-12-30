@@ -178,13 +178,15 @@ func (m *Model) mcpSection(width int) []string {
 	if len(servers) == 0 {
 		return nil
 	}
-	out := []string{boldStyle.Render("MCP")}
+	out := []string{boldStyle.Render("MCP") + dimStyle.Render(" · /mcp on|off")}
 	for _, s := range servers {
 		dot, detail := dimStyle.Render("○"), dimStyle.Render(s.State)
 		switch s.State {
 		case mcp.StateConnected:
 			dot = lipgloss.NewStyle().Foreground(colAccent).Render("●")
-			detail = dimStyle.Render(fmt.Sprintf("%d tools", s.Tools))
+			detail = dimStyle.Render(fmt.Sprintf("%d tools ~%s", s.Tools, formatTokens(s.ToolTokens)))
+		case mcp.StateDisabled:
+			detail = dimStyle.Render("off")
 		case mcp.StateFailed:
 			dot, detail = warnStyle.Render("●"), warnStyle.Render("failed")
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/lsp"
+	"github.com/undeadops/yolo/internal/mcp"
 )
 
 func sized(t *testing.T, w, h int) *Model {
@@ -105,5 +106,28 @@ func TestPaneWindowFollowsWhatTheServerLaterReports(t *testing.T) {
 	view := plain(m.View().Content)
 	if strings.Contains(view, "of 0") || !strings.Contains(view, "of 64") || !strings.Contains(view, "prune ") {
 		t.Errorf("the pane kept the stale window:\n%s", view)
+	}
+}
+
+func TestPaneShowsAServerThatIsSwitchedOff(t *testing.T) {
+	m := sized(t, 140, 30)
+	off := false
+	m.eng.MCP = mcp.NewManager(map[string]config.MCPServer{
+		"honeycomb": {Type: config.MCPRemote, URL: "https://example.invalid/mcp", Enabled: &off},
+	}, nil, mcp.Options{})
+	view := plain(m.View().Content)
+	for _, want := range []string{"MCP", "/mcp on|off", "honeycomb", "off"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("pane is missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestMCPOnAndOffNeedAServerName(t *testing.T) {
+	m := sized(t, 140, 30)
+	m.eng.MCP = mcp.NewManager(nil, nil, mcp.Options{})
+	m.command("/mcp off")
+	if got := lastNotice(t, m); !strings.Contains(got, "usage: /mcp off NAME") {
+		t.Errorf("notice = %q", got)
 	}
 }

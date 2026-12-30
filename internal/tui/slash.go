@@ -39,7 +39,7 @@ var slashCommands = []command{
 	{"agents", "", "list the consultant and sub-agents", false, "Interface"},
 	{"skills", "", "list available skills", false, "Interface"},
 	{"trust", "[SERVER|clear]", "choose which MCP servers run without asking", false, "Interface"},
-	{"mcp", "[reload|NAME]", "show, reload or restart MCP servers", false, "Interface"},
+	{"mcp", "[on|off|reload|restart|NAME]", "show, switch on or off, reload or restart MCP servers", false, "Interface"},
 	{"help", "", "show every command", false, "Interface"},
 	{"exit", "", "quit yolo (/quit works too)", false, "Interface"},
 }
