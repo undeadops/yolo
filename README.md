@@ -323,7 +323,7 @@ in the config turns it off.
 Slash commands: `/model` opens a selector (type to filter, arrows, enter; the
 current model is marked; `/model omlx` limits it to one provider;
 `/model provider/model` sets directly), `/sessions`, `/resume <id>`, `/new`,
-`/tools`, `/compact`, `/context`, `/pane`, `/diff [N|path]`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [reload|NAME]`, `/quit`.
+`/tools`, `/compact`, `/context`, `/pane`, `/diff [N|path]`, `/consult [model] Q`, `/agents`, `/trust`, `/image PATH`, `/mcp [on|off|reload|restart|NAME]`, `/quit`.
 
 ## Small local models
 
@@ -604,7 +604,12 @@ top-level keys, and sets the file to mode 0600.
   added with `yolo mcp add` in another terminal appears, a removed one goes
   away, a changed one reconnects), retries servers that failed or need a login,
   and refreshes the tool list of healthy ones. `/mcp restart NAME` reconnects
-  one server. A server that announces a changed tool list is picked up
+  one server. `/mcp off NAME` disconnects a server for the session, so its
+  tool definitions stop being sent (the side pane shows what each connected
+  server costs, as `~28K`); `/mcp on NAME` connects it again. Neither touches
+  the config, and `/mcp reload` returns every server to what the config says.
+  For a server that should start off, set `"enabled": false` on it. A server
+  that announces a changed tool list is picked up
   automatically, and one whose connection drops is marked failed (its tools stop
   being offered) until you reload or restart it. Auth is described, never
   shown: `static headers`, or `oauth: logged in, refreshes automatically`.

@@ -567,6 +567,18 @@ func (m *Model) mcpCommand(arg string) tea.Cmd {
 			}
 			return mcpDone{lines: lines, err: err}
 		}
+	case verb == "on" || verb == "off":
+		if rest == "" {
+			m.notice("usage: /mcp " + verb + " NAME")
+			return nil
+		}
+		m.notice(map[bool]string{true: "turning on ", false: "turning off "}[verb == "on"] + rest + "…")
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			change, err := mgr.SetEnabled(ctx, rest, verb == "on")
+			return mcpDone{lines: []string{change.String()}, err: err}
+		}
 	case verb == "restart":
 		if rest == "" {
 			m.notice("usage: /mcp restart NAME")

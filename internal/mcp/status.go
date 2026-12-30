@@ -1,10 +1,13 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // ToolBrief names one tool as the model sees it, with a short description.
@@ -21,6 +24,7 @@ type Status struct {
 	State       string
 	Err         string
 	Tools       int
+	ToolTokens  int // rough size of the tool definitions sent every turn
 	ToolList    []ToolBrief
 	Transport   string // stdio, http or sse
 	Server      string // the server's own name and version
@@ -37,7 +41,7 @@ func (m *Manager) Status() []Status {
 	out := make([]Status, 0, len(m.servers))
 	for _, s := range m.servers {
 		st := Status{
-			Name: s.name, Type: s.cfg.Type, State: s.state, Tools: len(s.tools),
+			Name: s.name, Type: s.cfg.Type, State: s.state, Tools: len(s.tools), ToolTokens: toolTokens(s.tools),
 			Transport: s.transport, Server: s.info, Protocol: s.protocol,
 			Trust: s.cfg.Trust, ConnectedAt: s.connectedAt,
 		}
@@ -156,4 +160,16 @@ func (s Status) Detail() string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// toolTokens roughly sizes a server's tool definitions the way the rest of
+// yolo sizes text: JSON bytes divided by four.
+func toolTokens(tools []*mcpsdk.Tool) int {
+	total := 0
+	for _, t := range tools {
+		if b, err := json.Marshal(t); err == nil {
+			total += len(b) / 4
+		}
+	}
+	return total
 }
