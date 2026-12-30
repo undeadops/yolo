@@ -31,6 +31,8 @@ type Config struct {
 	Skills SkillsConfig `json:"skills"`
 	// QuietExit turns off the banner shown when the UI closes.
 	QuietExit bool `json:"quietExit"`
+	// HidePane starts the UI with the side pane off; ctrl+o toggles it.
+	HidePane bool `json:"hidePane"`
 	// HistorySize is how many past inputs the up arrow recalls. Zero means 25,
 	// a negative number turns it off.
 	HistorySize int `json:"historySize"`

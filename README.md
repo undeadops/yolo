@@ -272,6 +272,13 @@ the server when it reports one (oMLX and vLLM `max_model_len`, LM Studio
 config overrides it, and is needed for providers that report nothing, such as
 Anthropic.
 
+**Side pane:** on terminals at least 110 columns wide, a pane on the right shows
+the context bar and where the tokens went (system prompt and tool schemas,
+messages, tool output, pruned results), plus the state of each MCP server.
+`ctrl+o` or `/pane` toggles it; `"hidePane": true` in the config starts with it
+off. The system + tools figure is measured from the provider's own count once
+a request has been made, and marked `est.` until then.
+
 When a conversation passes 90% of the model's window, yolo summarizes the
 older turns with the same model and keeps the newest ones (about a quarter of
 the window) verbatim, then tells you (`summarized N earlier messages`). The
