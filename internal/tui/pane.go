@@ -50,7 +50,9 @@ func (m *Model) paneReport() engine.ContextReport {
 		rep, _ := m.eng.ContextReport(m.sessionID, m.modelRef)
 		m.paneRep, m.paneCached = rep, key
 	}
-	return m.paneRep
+	rep := m.paneRep
+	rep.Window = m.contextWindow() // learned from the server after the report was cached
+	return rep
 }
 
 // paneView draws the pane as height rows, each paneWidth columns wide.

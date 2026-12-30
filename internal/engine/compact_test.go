@@ -319,3 +319,19 @@ func TestRenderForSummaryNotesImages(t *testing.T) {
 		t.Fatalf("out = %q", out)
 	}
 }
+
+func TestEstimateSessionTokensCountsOverheadAndProviderCount(t *testing.T) {
+	cs := newChatServer(t)
+	eng := engineWithWindow(t, cs, 200000)
+	id := seed(t, eng, 1, 3, 400, "")
+	small := eng.EstimateSessionTokens(id)
+	if small < requestOverhead {
+		t.Fatalf("estimate %d leaves out the system prompt and tool schemas (%d)", small, requestOverhead)
+	}
+	if err := eng.Store.SetContextTokens(id, 113000); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.EstimateSessionTokens(id); got != 113000 {
+		t.Fatalf("a resumed session should show the provider's own count: got %d", got)
+	}
+}

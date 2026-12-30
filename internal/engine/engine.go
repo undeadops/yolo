@@ -440,7 +440,9 @@ func (e *Engine) contextTokens(id string, result *fantasy.AgentResult) int {
 }
 
 // EstimateSessionTokens roughly sizes what a session would send now: its
-// summary, if it has one, and the messages after it. 0 if it cannot be read.
+// summary, if it has one, the messages after it, and the system prompt and
+// tool schemas. When the provider counted the session's last request, that
+// count wins if it is larger. 0 if the session cannot be read.
 func (e *Engine) EstimateSessionTokens(id string) int {
 	if id == "" {
 		return 0
@@ -449,7 +451,7 @@ func (e *Engine) EstimateSessionTokens(id string) int {
 	if err != nil {
 		return 0
 	}
-	return local.EstimateTokens(live.messages())
+	return live.used("")
 }
 
 // Instructions returns the AGENTS.md and CLAUDE.md files that apply now. They
