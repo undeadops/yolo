@@ -7,7 +7,7 @@ Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 
 ## Quick start (local oMLX)
 
-Install and start oMLX (or any OpenAI-compatible
+Install and start [oMLX](https://omlx.ai) (or any OpenAI-compatible
 server) on your machine, then install yolo from the
 [releases page](https://github.com/undeadops/yolo/releases) and write
 `~/.config/yolo/yolo.json`:
