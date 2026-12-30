@@ -32,22 +32,23 @@ func recordUsage(sessionID string, result *fantasy.AgentResult) {
 
 // ContextReport sizes what a session would send now, part by part.
 type ContextReport struct {
-	Window         int // 0 if unknown
-	Overhead       int // system prompt and tool definitions, a fixed estimate
-	Summary        int
-	Messages       int
-	MessageCount   int
-	ToolResults    int // tokens in whole (unpruned) tool results
-	PrunedResults  int // tool results replaced by stubs
-	ProviderCount  int // the provider's own count at the last request; 0 if unknown
-	HasUsage       bool
-	CacheRead      int // tokens of the last request served from Anthropic's cache
-	CacheWrite     int
-	Uncached       int
-	CacheCold      bool // the cache has likely expired
-	SinceLastTurn  time.Duration
-	PruneAtPercent int
-	CompactAtPct   int
+	Window           int  // 0 if unknown
+	Overhead         int  // system prompt and tool definitions
+	OverheadMeasured bool // Overhead comes from the provider's count, not the fixed estimate
+	Summary          int
+	Messages         int
+	MessageCount     int
+	ToolResults      int // tokens in whole (unpruned) tool results
+	PrunedResults    int // tool results replaced by stubs
+	ProviderCount    int // the provider's own count at the last request; 0 if unknown
+	HasUsage         bool
+	CacheRead        int // tokens of the last request served from Anthropic's cache
+	CacheWrite       int
+	Uncached         int
+	CacheCold        bool // the cache has likely expired
+	SinceLastTurn    time.Duration
+	PruneAtPercent   int
+	CompactAtPct     int
 }
 
 // Total is the estimated size of the next request, before the new prompt.
@@ -71,6 +72,9 @@ func (e *Engine) ContextReport(sessionID, modelRef string) (ContextReport, error
 	rep.Messages = estimateRows(live.rows)
 	rep.MessageCount = len(live.rows)
 	rep.ProviderCount = live.lastTokens
+	if gap := rep.ProviderCount - rep.Summary - rep.Messages; gap > requestOverhead {
+		rep.Overhead, rep.OverheadMeasured = gap, true
+	}
 	for _, r := range live.rows {
 		for _, part := range r.Message.Content {
 			p, ok := part.(fantasy.ToolResultPart)

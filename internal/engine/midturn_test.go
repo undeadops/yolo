@@ -251,3 +251,46 @@ func TestStubbingTwiceChangesNothing(t *testing.T) {
 		t.Error("a stub was stubbed again, and its byte count changed")
 	}
 }
+
+func usageStep(input int64) fantasy.StepResult {
+	return fantasy.StepResult{Response: fantasy.Response{Usage: fantasy.Usage{InputTokens: input}}}
+}
+
+func TestMidTurnLearnsOverheadFromProviderCount(t *testing.T) {
+	m, _ := newTestMidTurn(func(string, []session.Row) (string, error) { return "SUM", nil })
+	msgs := turnMessages(1, 100)
+	stepFor(m, msgs, 0)
+	est := m.lastEstimate
+	m.calibrate(fantasy.PrepareStepFunctionOptions{Steps: []fantasy.StepResult{usageStep(int64(est + 40000))}})
+	if m.overhead != 40000 || m.fixedOverhead() != 40000 {
+		t.Errorf("overhead = %d, want 40000", m.overhead)
+	}
+}
+
+func TestMidTurnSkipsPruneThatFreesLittle(t *testing.T) {
+	m, notices := newTestMidTurn(func(string, []session.Row) (string, error) { return "SUM", nil })
+	m.pruneAt, m.keepWhole = 60, 2
+	m.overhead = 7000 // past the prune line (6000) but under the summarize line (8000)
+	msgs := turnMessages(6, 40)
+	got := stepFor(m, msgs, 0)
+	if m.pruneIdx != 0 || len(*notices) != 0 {
+		t.Errorf("pruned %d bytes of results for nothing: pruneIdx %d, notices %v", 40*4, m.pruneIdx, *notices)
+	}
+	if len(got) != len(msgs) {
+		t.Errorf("messages changed: %d != %d", len(got), len(msgs))
+	}
+}
+
+func TestMidTurnTellsAboutPruningOncePerTurn(t *testing.T) {
+	m, notices := newTestMidTurn(func(string, []session.Row) (string, error) { return "SUM", nil })
+	m.pruneAt, m.keepWhole = 60, 2
+	msgs := turnMessages(6, 4000)
+	stepFor(m, msgs, 0)
+	msgs = append(msgs, asst("call"), toolMsg(4000))
+	stepFor(m, msgs, 1)
+	msgs = append(msgs, asst("call"), toolMsg(4000))
+	stepFor(m, msgs, 2)
+	if n := len(*notices); n != 1 {
+		t.Errorf("%d notices, want 1: %v", n, *notices)
+	}
+}
