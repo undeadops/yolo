@@ -3,7 +3,7 @@
     "omlx": {
       "type": "openai-compat",
       "name": "oMLX",
-      "options": { "baseURL": "http://localhost:8000/v1", "apiKey": "env:OMLX_API_KEY", "preferLoaded": true }
+      "options": { "baseURL": "http://localhost:8000/v1", "preferLoaded": true }
     },
     "claude": {
       "type": "anthropic",

@@ -5,12 +5,35 @@ OpenAI-compatible server (oMLX, LM Studio, llama.cpp, Ollama) and Claude.
 
 Built on [charm.land/fantasy](https://github.com/charmbracelet/fantasy).
 
+## Quick start (local oMLX)
+
+Install and start oMLX (or any OpenAI-compatible
+server) on your machine, then install yolo from the
+[releases page](https://github.com/undeadops/yolo/releases) and write
+`~/.config/yolo/yolo.json`:
+
+```json
+{
+  "provider": {
+    "omlx": {
+      "type": "openai-compat",
+      "options": { "baseURL": "http://localhost:8000/v1" }
+    }
+  },
+  "model": "omlx/your-model-id"
+}
+```
+
+A local server needs no API key, so leave `apiKey` out. List the model ids it
+serves with `yolo -model omlx/x -models`, put one in `model`, and run `yolo`.
+Add `"apiKey": "env:OMLX_API_KEY"` only if you started the server with a key.
+
 ## Config
 
 `~/.config/yolo/yolo.json`, overlaid by `./yolo.json`. See `yolo.example.json`.
 
 - `provider.<id>.type`: `openai-compat` or `anthropic`
-- `options.apiKey`: a literal, or `env:NAME` to read `$NAME`
+- `options.apiKey`: a literal, or `env:NAME` to read `$NAME`; optional for local servers
 - `options.baseURL`: required for `openai-compat`; optional for `anthropic` (proxies, gateways)
 - `model`: default `provider/model`
 
