@@ -26,7 +26,11 @@ func formatContextReport(r engine.ContextReport) string {
 	} else {
 		fmt.Fprintf(&b, "context: about %s (window unknown)\n", formatTokens(total))
 	}
-	fmt.Fprintf(&b, "  system + tools   %s (estimate)\n", formatTokens(r.Overhead))
+	basis := "estimate"
+	if r.OverheadMeasured {
+		basis = "measured"
+	}
+	fmt.Fprintf(&b, "  system + tools   %s (%s)\n", formatTokens(r.Overhead), basis)
 	if r.Summary > 0 {
 		fmt.Fprintf(&b, "  summary          %s\n", formatTokens(r.Summary))
 	}

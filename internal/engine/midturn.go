@@ -28,6 +28,10 @@ type midTurn struct {
 	summarize  func(ctx context.Context, prior string, old []session.Row) (string, error)
 	notice     func(string)
 
+	overhead     int  // what the provider counted beyond our estimate of the messages (system prompt, tool schemas); 0 until measured
+	lastEstimate int  // our estimate of the messages in the last request sent
+	pruneTold    bool // the pruning notice has been shown this turn
+
 	pruneIdx int    // tool results in messages up to this index are stubbed; 0 if none
 	summary  string // what is folded so far; "" until the first fold
 	cut      int    // index in the step's messages where the kept tail begins
@@ -36,7 +40,13 @@ type midTurn struct {
 	folds    int
 }
 
+// minPruneGainDiv sets the least a prune must free, as a fraction of the
+// window (1/50). A prune that frees less is skipped: it would only move the
+// stubbed prefix, and the request would still be over the limit next step.
+const minPruneGainDiv = 50
+
 func (m *midTurn) prepare(ctx context.Context, opts fantasy.PrepareStepFunctionOptions) (context.Context, fantasy.PrepareStepResult, error) {
+	m.calibrate(opts)
 	msgs := opts.Messages
 	offset := 0
 	if len(msgs) > 0 && msgs[0].Role == fantasy.MessageRoleSystem {
@@ -50,18 +60,25 @@ func (m *midTurn) prepare(ctx context.Context, opts fantasy.PrepareStepFunctionO
 	view := m.view(pruned, offset, promptIdx)
 	if m.pruneAt > 0 && m.overLimit(view, opts, m.pruneAt) {
 		if mark := pruneMessageMark(msgs, m.keepWhole); mark > m.pruneIdx {
-			m.pruneIdx, m.foldedAt = mark, len(opts.Steps)
+			prev := m.pruneIdx
+			m.pruneIdx = mark
 			pruned = m.pruned(msgs)
-			view = m.view(pruned, offset, promptIdx)
-			m.notice(fmt.Sprintf("context was filling up: pruned old tool results mid-turn; about %d tokens now", local.EstimateTokens(view)+requestOverhead))
+			next := m.view(pruned, offset, promptIdx)
+			if local.EstimateTokens(view)-local.EstimateTokens(next) < m.window/minPruneGainDiv {
+				m.pruneIdx = prev
+				pruned = m.pruned(msgs)
+			} else {
+				view, m.foldedAt = next, len(opts.Steps)
+				m.noticePrune(view)
+			}
 		}
 	}
 	if m.gaveUp || !m.overLimit(view, opts, m.atPercent) {
-		return ctx, fantasy.PrepareStepResult{Messages: view}, nil
+		return m.send(ctx, view)
 	}
 	cut := m.chooseCut(pruned, promptIdx)
 	if cut <= 0 {
-		return ctx, fantasy.PrepareStepResult{Messages: view}, nil
+		return m.send(ctx, view)
 	}
 	from := offset
 	if m.summary != "" {
@@ -72,13 +89,51 @@ func (m *midTurn) prepare(ctx context.Context, opts fantasy.PrepareStepFunctionO
 	if err != nil {
 		m.gaveUp = true
 		m.notice("could not summarize mid-turn (" + firstLine(err.Error()) + "); continuing without")
-		return ctx, fantasy.PrepareStepResult{Messages: view}, nil
+		return m.send(ctx, view)
 	}
 	m.summary, m.cut, m.foldedAt = summary, cut, len(opts.Steps)
 	m.folds++
 	view = m.view(pruned, offset, promptIdx)
-	m.notice(fmt.Sprintf("context was filling up: summarized %d messages mid-turn; about %d tokens now", len(old), local.EstimateTokens(view)+requestOverhead))
+	m.notice(fmt.Sprintf("context was filling up: summarized %d messages mid-turn; about %d tokens now", len(old), local.EstimateTokens(view)+m.fixedOverhead()))
+	return m.send(ctx, view)
+}
+
+// send returns view as the step's messages, remembering its size so the next
+// step can compare it with what the provider counted.
+func (m *midTurn) send(ctx context.Context, view []fantasy.Message) (context.Context, fantasy.PrepareStepResult, error) {
+	m.lastEstimate = local.EstimateTokens(view)
 	return ctx, fantasy.PrepareStepResult{Messages: view}, nil
+}
+
+// calibrate learns how much of a request our estimate misses (the system
+// prompt and tool schemas) from the provider's count for the previous step.
+func (m *midTurn) calibrate(opts fantasy.PrepareStepFunctionOptions) {
+	n := len(opts.Steps)
+	if n == 0 || m.lastEstimate == 0 {
+		return
+	}
+	u := opts.Steps[n-1].Usage
+	counted := int(u.InputTokens + u.CacheReadTokens + u.CacheCreationTokens)
+	if gap := counted - m.lastEstimate; gap > 0 {
+		m.overhead = gap
+	}
+}
+
+func (m *midTurn) fixedOverhead() int {
+	if m.overhead > 0 {
+		return m.overhead
+	}
+	return requestOverhead
+}
+
+// noticePrune tells the user once per turn; later prunes in the same turn are
+// routine.
+func (m *midTurn) noticePrune(view []fantasy.Message) {
+	if m.pruneTold {
+		return
+	}
+	m.pruneTold = true
+	m.notice(fmt.Sprintf("context was filling up: pruned old tool results mid-turn; about %d tokens now", local.EstimateTokens(view)+m.fixedOverhead()))
 }
 
 // pruned returns the step's messages with old tool results stubbed.
@@ -121,7 +176,7 @@ func (m *midTurn) view(msgs []fantasy.Message, offset, promptIdx int) []fantasy.
 }
 
 func (m *midTurn) overLimit(view []fantasy.Message, opts fantasy.PrepareStepFunctionOptions, percent int) bool {
-	used := local.EstimateTokens(view) + requestOverhead
+	used := local.EstimateTokens(view) + m.fixedOverhead()
 	if n := len(opts.Steps); n > m.foldedAt && n > 0 {
 		u := opts.Steps[n-1].Usage
 		used = max(used, int(u.InputTokens+u.CacheReadTokens+u.CacheCreationTokens+u.OutputTokens))
