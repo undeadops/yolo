@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/undeadops/yolo/internal/config"
 	"github.com/undeadops/yolo/internal/lsp"
 )
 
@@ -85,5 +86,24 @@ func TestPaneOmitsLSPWhenThereIsNone(t *testing.T) {
 	m.eng.Workspace.Diagnostics = nil
 	if strings.Contains(plain(m.View().Content), "LSP") {
 		t.Error("no language server support should leave the section out")
+	}
+}
+
+func TestPaneWindowFollowsWhatTheServerLaterReports(t *testing.T) {
+	m := sized(t, 140, 30)
+	m.ctxTokens = 50000
+	if view := plain(m.View().Content); !strings.Contains(view, "window unknown") {
+		t.Fatalf("test setup: the window should start unknown:\n%s", view)
+	}
+	providerID, modelID, err := config.ParseModelRef(m.modelRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := m.eng.Config.Provider[providerID]
+	p.Models = map[string]config.Model{modelID: {ContextTokens: 64000}}
+	m.eng.Config.Provider[providerID] = p
+	view := plain(m.View().Content)
+	if strings.Contains(view, "of 0") || !strings.Contains(view, "of 64") || !strings.Contains(view, "prune ") {
+		t.Errorf("the pane kept the stale window:\n%s", view)
 	}
 }
