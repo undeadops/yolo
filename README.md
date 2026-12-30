@@ -369,8 +369,9 @@ published protocol, not copied from another agent.
 Pushing a `v*` tag runs GoReleaser (`.github/workflows/release.yml`) and
 publishes `yolo_<version>_<os>_<arch>.tar.gz` for linux and darwin, amd64 and
 arm64, with `checksums.txt`. `yolo update` (alias `upgrade`) downloads the
-latest release for your platform through the authenticated `gh` CLI, so it
-works with a private repo, and swaps the binary in place. Release builds check
+latest release for your platform over plain HTTPS, verifies it against
+`checksums.txt`, and swaps the binary in place. If that fails (a private fork,
+say) it falls back to the authenticated `gh` CLI. Release builds check
 for a newer version at most once a day and print a one-line notice. `yolo
 version` prints the version. Source builds report `dev` and stay quiet; use
 `make install-src` for those.
@@ -575,3 +576,7 @@ top-level keys, and sets the file to mode 0600.
   being offered) until you reload or restart it. Auth is described, never
   shown: `static headers`, or `oauth: logged in, refreshes automatically`.
 - **Not supported yet:** MCP resources and prompts (tools only).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

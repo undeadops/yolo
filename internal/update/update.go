@@ -1,6 +1,6 @@
 // Package update checks for newer GitHub releases and replaces the running
-// binary. Downloads go through the authenticated gh CLI, so a private repo
-// works without embedding a token.
+// binary. Downloads use plain HTTPS from the public repo and fall back to the
+// authenticated gh CLI, so a private fork works without embedding a token.
 package update
 
 import (
@@ -94,8 +94,16 @@ func writeCache(c cache) {
 	_ = os.WriteFile(cachePath(), b, 0o600)
 }
 
-// latestTag asks gh for the latest release's tag (e.g. "v0.1.0").
+// latestTag returns the latest release's tag (e.g. "v0.1.0"), over plain HTTPS
+// first and through gh if that fails.
 func latestTag(ctx context.Context) (string, error) {
+	if tag, err := httpLatestTag(ctx); err == nil && tag != "" {
+		return tag, nil
+	}
+	return ghLatestTag(ctx)
+}
+
+func ghLatestTag(ctx context.Context) (string, error) {
 	var out, errb bytes.Buffer
 	cmd := exec.CommandContext(ctx, "gh", "release", "view", "--repo", Repo, "--json", "tagName", "-q", ".tagName")
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -117,17 +125,11 @@ func SelfUpdate(ctx context.Context, destDir string, logf func(string, ...any)) 
 	defer os.RemoveAll(tmp)
 
 	logf("fetching latest %s from %s ...", pattern, Repo)
-	var errb bytes.Buffer
-	dl := exec.CommandContext(ctx, "gh", "release", "download", "--repo", Repo, "--pattern", pattern, "--dir", tmp)
-	dl.Stderr = &errb
-	if err := dl.Run(); err != nil {
-		return fmt.Errorf("gh release download failed: %v (%s)", err, strings.TrimSpace(errb.String()))
+	archive, err := downloadLatest(ctx, pattern, tmp)
+	if err != nil {
+		return err
 	}
-	matches, _ := filepath.Glob(filepath.Join(tmp, pattern))
-	if len(matches) == 0 {
-		return fmt.Errorf("no artifact matched %s in the latest release", pattern)
-	}
-	if err := extractBinaries(matches[0], destDir, "yolo"); err != nil {
+	if err := extractBinaries(archive, destDir, "yolo"); err != nil {
 		return err
 	}
 	if latest, err := latestTag(ctx); err == nil && latest != "" {
@@ -135,6 +137,39 @@ func SelfUpdate(ctx context.Context, destDir string, logf func(string, ...any)) 
 	}
 	logf("installed yolo -> %s", destDir)
 	return nil
+}
+
+// downloadLatest fetches the latest archive matching pattern into dir, over
+// plain HTTPS with a checksum check, falling back to gh for private repos.
+func downloadLatest(ctx context.Context, pattern, dir string) (string, error) {
+	tag, err := httpLatestTag(ctx)
+	if err == nil && tag != "" {
+		name := fmt.Sprintf("yolo_%s_%s_%s.tar.gz", strings.TrimPrefix(tag, "v"), runtime.GOOS, runtime.GOARCH)
+		path, herr := httpDownload(ctx, tag, name, dir)
+		if herr == nil {
+			return path, nil
+		}
+		err = herr
+	}
+	path, ghErr := ghDownload(ctx, pattern, dir)
+	if ghErr != nil {
+		return "", fmt.Errorf("https download failed (%v); %v", err, ghErr)
+	}
+	return path, nil
+}
+
+func ghDownload(ctx context.Context, pattern, dir string) (string, error) {
+	var errb bytes.Buffer
+	dl := exec.CommandContext(ctx, "gh", "release", "download", "--repo", Repo, "--pattern", pattern, "--dir", dir)
+	dl.Stderr = &errb
+	if err := dl.Run(); err != nil {
+		return "", fmt.Errorf("gh release download failed: %v (%s)", err, strings.TrimSpace(errb.String()))
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, pattern))
+	if len(matches) == 0 {
+		return "", fmt.Errorf("no artifact matched %s in the latest release", pattern)
+	}
+	return matches[0], nil
 }
 
 // extractBinaries pulls the named regular files out of a .tar.gz into destDir,

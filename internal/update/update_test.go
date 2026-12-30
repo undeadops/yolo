@@ -2,7 +2,14 @@ package update
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,5 +119,51 @@ func TestCheckForUpdateUsesFreshCache(t *testing.T) {
 	CheckForUpdate(logf)
 	if len(msgs) != 0 {
 		t.Fatal("up-to-date build must stay quiet")
+	}
+}
+
+func TestHTTPDownloadVerifiesChecksum(t *testing.T) {
+	archive := []byte("archive-bytes")
+	sum := sha256.Sum256(archive)
+	sums := hex.EncodeToString(sum[:]) + "  yolo_1.0.0_linux_amd64.tar.gz\n"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/"+Repo+"/releases/download/v1.0.0/yolo_1.0.0_linux_amd64.tar.gz", func(w http.ResponseWriter, _ *http.Request) { w.Write(archive) })
+	mux.HandleFunc("/"+Repo+"/releases/download/v1.0.0/checksums.txt", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, sums) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	old := downloadBase
+	downloadBase = srv.URL
+	defer func() { downloadBase = old }()
+
+	path, err := httpDownload(context.Background(), "v1.0.0", "yolo_1.0.0_linux_amd64.tar.gz", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); !bytes.Equal(b, archive) {
+		t.Fatalf("archive content = %q", b)
+	}
+
+	sums = strings.Repeat("0", 64) + "  yolo_1.0.0_linux_amd64.tar.gz\n"
+	if _, err := httpDownload(context.Background(), "v1.0.0", "yolo_1.0.0_linux_amd64.tar.gz", t.TempDir()); err == nil || !strings.Contains(err.Error(), "mismatch") {
+		t.Fatalf("want checksum mismatch, got %v", err)
+	}
+}
+
+func TestHTTPLatestTag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/"+Repo+"/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, `{"tag_name":"v1.2.3"}`)
+	}))
+	defer srv.Close()
+	old := apiBase
+	apiBase = srv.URL
+	defer func() { apiBase = old }()
+
+	if tag, err := httpLatestTag(context.Background()); err != nil || tag != "v1.2.3" {
+		t.Fatalf("tag = %q, err = %v", tag, err)
 	}
 }
